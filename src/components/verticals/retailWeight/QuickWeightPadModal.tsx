@@ -5,6 +5,7 @@ import { Product, UnitType } from '../../../types/pos';
 import {
   formatInr,
   getUnitPriceMultiplier,
+  isWeightUnit,
   roundPaise,
   roundWeight,
 } from '../../../utils/currency';
@@ -44,21 +45,25 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
 }) => {
   const scale = useScale();
 
-  const defaultUnit: 'kg' | 'g' =
-    initialUnit === 'g' || initialUnit === 'kg'
+  const isProductWeight = isWeightUnit(product.unit);
+
+  const defaultUnit: UnitType = isProductWeight
+    ? initialUnit === 'g' || initialUnit === 'kg'
       ? initialUnit
       : product.unit === 'g'
         ? 'g'
-        : 'kg';
+        : 'kg'
+    : initialUnit ?? product.unit;
 
-  const defaultQty = initialQty ?? (defaultUnit === 'g' ? 250 : 0.5);
+  // Always start at 1 kg (or 1 unit for piece/dozen/pack items)
+  const defaultQty = initialQty ?? (defaultUnit === 'g' ? 1000 : 1);
 
   const [padMode, setPadMode] = useState<PadMode>('weight');
-  const [selectedUnit, setSelectedUnit] = useState<'kg' | 'g'>(defaultUnit);
+  const [selectedUnit, setSelectedUnit] = useState<UnitType>(defaultUnit);
   const [weightInput, setWeightInput] = useState<string>(String(defaultQty));
   const [rupeeInput, setRupeeInput] = useState<string>('100');
   const [followLiveScale, setFollowLiveScale] = useState<boolean>(
-    scale.isConnected && scale.autoFillEnabled && !isEditingExisting
+    isProductWeight && scale.isConnected && scale.autoFillEnabled && !isEditingExisting
   );
   const [prepNote, setPrepNote] = useState<string>(
     initialPrepNote ?? product.prep_note ?? ''
@@ -112,7 +117,7 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
 
       return {
         qty: roundWeight(parsed),
-        unit: selectedUnit as UnitType,
+        unit: selectedUnit,
         weightKg,
         weightGrams,
         totalInr,
@@ -121,6 +126,17 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
 
     // Target Rupee mode ("₹100 worth")
     const targetRs = Math.max(0, parseFloat(rupeeInput) || 0);
+    if (!isProductWeight) {
+      const qtyExact = product.price_inr > 0 ? roundWeight(targetRs / product.price_inr) : 0;
+      return {
+        qty: qtyExact,
+        unit: product.unit,
+        weightKg: qtyExact,
+        weightGrams: 0,
+        totalInr: roundPaise(product.price_inr * qtyExact),
+      };
+    }
+
     const kgExact = pricePerKg > 0 ? roundWeight(targetRs / pricePerKg) : 0;
     const gramsExact = Math.round(kgExact * 1000);
 
@@ -141,7 +157,7 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
       weightGrams: gramsExact,
       totalInr: roundPaise(pricePerKg * kgExact),
     };
-  }, [padMode, pricePerGram, pricePerKg, product.price_inr, product.unit, rupeeInput, selectedUnit, weightInput]);
+  }, [isProductWeight, padMode, pricePerGram, pricePerKg, product.price_inr, product.unit, rupeeInput, selectedUnit, weightInput]);
 
   const handleModeSwitch = (nextMode: PadMode) => {
     if (nextMode === padMode) return;
@@ -236,8 +252,9 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
               {product.name}
             </h2>
             <p className="text-sm text-slate-200 font-mono tabular-nums mt-0.5">
-              Price: {formatInr(pricePerKg)} / kg
-              {product.unit === 'g' ? ` (${formatInr(product.price_inr)}/g)` : ''}
+              {isProductWeight
+                ? `Price: ${formatInr(pricePerKg)} / kg${product.unit === 'g' ? ` (${formatInr(product.price_inr)}/g)` : ''}`
+                : `Price: ${formatInr(product.price_inr)} / ${product.unit}`}
             </p>
           </div>
 
@@ -347,27 +364,53 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
           {/* Preset Bar + Entry Control */}
           {padMode === 'weight' ? (
             <div className="space-y-3">
-              <div className="grid grid-cols-5 gap-2">
-                {WEIGHT_PRESETS.map((preset) => {
-                  const isSelected =
-                    selectedUnit === preset.unit &&
-                    parseFloat(weightInput) === preset.qty;
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => handlePresetWeight(preset.qty, preset.unit)}
-                      className={`py-2.5 px-2 rounded-lg border text-xs font-mono font-bold tabular-nums min-h-[46px] transition-colors ${
-                        isSelected
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
+              {isProductWeight ? (
+                <div className="grid grid-cols-5 gap-2">
+                  {WEIGHT_PRESETS.map((preset) => {
+                    const isSelected =
+                      selectedUnit === preset.unit &&
+                      parseFloat(weightInput) === preset.qty;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => handlePresetWeight(preset.qty, preset.unit)}
+                        className={`py-2.5 px-2 rounded-lg border text-xs font-mono font-bold tabular-nums min-h-[46px] transition-colors ${
+                          isSelected
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="grid grid-cols-5 gap-2">
+                  {[1, 2, 3, 5, 10].map((presetQty) => {
+                    const isSelected = parseFloat(weightInput) === presetQty;
+                    return (
+                      <button
+                        key={presetQty}
+                        type="button"
+                        onClick={() => {
+                          setFollowLiveScale(false);
+                          setPadMode('weight');
+                          setWeightInput(String(presetQty));
+                        }}
+                        className={`py-2.5 px-2 rounded-lg border text-xs font-mono font-bold tabular-nums min-h-[46px] transition-colors ${
+                          isSelected
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {presetQty} {product.unit}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
@@ -380,26 +423,32 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
                       setFollowLiveScale(false);
                       setWeightInput(e.target.value);
                     }}
-                    aria-label="Enter custom weight"
+                    aria-label="Enter custom weight or quantity"
                     className="w-full px-3.5 py-2.5 text-xl font-mono tabular-nums font-bold border border-slate-300 rounded-lg focus:outline-none focus:border-brand-primary min-h-[50px]"
                   />
                 </div>
-                <div className="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200 shrink-0">
-                  {(['kg', 'g'] as const).map((unitOpt) => (
-                    <button
-                      key={unitOpt}
-                      type="button"
-                      onClick={() => handleUnitToggle(unitOpt)}
-                      className={`px-4 py-2 rounded-md text-xs font-mono font-bold min-h-[42px] ${
-                        selectedUnit === unitOpt
-                          ? 'bg-brand-primary'
-                          : 'text-slate-700 hover:bg-slate-200/70'
-                      }`}
-                    >
-                      {unitOpt}
-                    </button>
-                  ))}
-                </div>
+                {isProductWeight ? (
+                  <div className="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200 shrink-0">
+                    {(['kg', 'g'] as const).map((unitOpt) => (
+                      <button
+                        key={unitOpt}
+                        type="button"
+                        onClick={() => handleUnitToggle(unitOpt)}
+                        className={`px-4 py-2 rounded-md text-xs font-mono font-bold min-h-[42px] ${
+                          selectedUnit === unitOpt
+                            ? 'bg-brand-primary'
+                            : 'text-slate-700 hover:bg-slate-200/70'
+                        }`}
+                      >
+                        {unitOpt}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="px-4 py-2.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 whitespace-nowrap shrink-0 min-h-[50px] flex items-center">
+                    {product.unit}
+                  </span>
+                )}
               </div>
             </div>
           ) : (
@@ -489,16 +538,26 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
             <div className="space-y-0.5">
               <div className="text-[11px] text-slate-600">Rate</div>
               <div className="text-xs font-mono font-bold tabular-nums text-slate-900">
-                {formatInr(pricePerKg)}/kg
+                {isProductWeight
+                  ? `${formatInr(pricePerKg)}/kg`
+                  : `${formatInr(product.price_inr)}/${product.unit}`}
               </div>
             </div>
             <div className="space-y-0.5 text-center">
-              <div className="text-[11px] text-slate-600">Weight</div>
+              <div className="text-[11px] text-slate-600">
+                {isProductWeight ? 'Weight' : 'Qty'}
+              </div>
               <div className="text-xs sm:text-sm font-mono font-bold tabular-nums text-slate-900">
-                {computed.weightKg} kg{' '}
-                <span className="text-[11px] font-normal text-slate-600">
-                  ({computed.weightGrams}g)
-                </span>
+                {isProductWeight ? (
+                  <>
+                    {computed.weightKg} kg{' '}
+                    <span className="text-[11px] font-normal text-slate-600">
+                      ({computed.weightGrams}g)
+                    </span>
+                  </>
+                ) : (
+                  `${computed.qty} ${computed.unit}`
+                )}
               </div>
             </div>
             <div className="text-right space-y-0.5">
@@ -523,7 +582,7 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
               disabled={!isValid}
               className="flex-[2] py-3 px-4 rounded-xl bg-brand-primary disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-sm font-bold min-h-[48px]"
             >
-              {isEditingExisting ? 'Update Weight' : 'Add to Bill'}
+              {isEditingExisting ? 'Update Item' : 'Add to Bill'}
             </button>
           </div>
         </div>

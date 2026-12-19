@@ -230,18 +230,14 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
       setItemModalTarget(product);
       return;
     }
-    if (weightUnitsEnabled && isWeightUnit(product.unit)) {
-      const existing = cartLines.find((c) => c.product.product_id === product.product_id);
-      setWeightPadTarget({
-        product,
-        editingExisting: Boolean(existing),
-        initialQty: existing?.qty,
-        initialUnit: existing?.unit,
-        initialPrepNote: existing?.prep_note ?? product.prep_note,
-      });
-      return;
-    }
-    addToCart(product);
+    const existing = cartLines.find((c) => c.product.product_id === product.product_id);
+    setWeightPadTarget({
+      product,
+      editingExisting: Boolean(existing),
+      initialQty: existing?.qty,
+      initialUnit: existing?.unit,
+      initialPrepNote: existing?.prep_note ?? product.prep_note,
+    });
   };
 
   const handleSaveForLater = () => {
@@ -708,7 +704,7 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {filteredProducts.map((product: Product) => {
                 const inCart = cartLineMap.get(product.product_id);
-                const opensWeightPad = weightUnitsEnabled && isWeightUnit(product.unit);
+                const opensWeightPad = true;
                 const showStepper = Boolean(inCart) && !opensWeightPad && !quickEditMode;
 
                 return (
@@ -811,17 +807,8 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
                           onClick={() => handleProductTap(product)}
                           className="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-bold inline-flex items-center justify-center gap-1.5 min-h-[38px] transition-colors"
                         >
-                          {opensWeightPad ? (
-                            <>
-                              <Scale className="w-3.5 h-3.5 text-brand-primary" aria-hidden="true" />
-                              Weigh &amp; Add
-                            </>
-                          ) : (
-                            <>
-                              <Plus className="w-3.5 h-3.5 text-brand-primary" aria-hidden="true" />
-                              Add
-                            </>
-                          )}
+                          <Scale className="w-3.5 h-3.5 text-brand-primary" aria-hidden="true" />
+                          Weigh &amp; Add
                         </button>
                       )}
                     </div>

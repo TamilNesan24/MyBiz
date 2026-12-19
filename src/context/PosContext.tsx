@@ -888,11 +888,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (product.tenant_id !== scope.tenant_id || product.outlet_id !== scope.outlet_id) {
         return;
       }
-      const defaultQty = qty ?? (product.unit === 'kg' ? 0.5 : product.unit === 'g' ? 250 : 1);
+      const defaultQty = qty ?? (product.unit === 'kg' ? 1 : product.unit === 'g' ? 1000 : 1);
       setCartLines((prev) => {
         const existing = prev.find((l) => l.product.product_id === product.product_id);
         if (existing) {
-          const step = existing.unit === 'g' ? 250 : existing.unit === 'kg' ? 0.5 : 1;
+          const step = existing.unit === 'g' ? 250 : existing.unit === 'kg' ? 1 : 1;
           return prev.map((l) =>
             l.product.product_id === product.product_id
               ? { ...l, qty: Number((l.qty + (qty ?? step)).toFixed(3)) }
