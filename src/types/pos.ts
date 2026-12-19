@@ -21,7 +21,7 @@ export type OrderStatus = 'completed' | 'voided';
 
 export type PaymentMode = 'cash' | 'upi' | 'card';
 
-export type AppView = 'pos' | 'items' | 'social' | 'terminals' | 'shops';
+export type AppView = 'pos' | 'sales' | 'items' | 'social' | 'terminals' | 'shops';
 
 export type TerminalModule = 'pos';
 
@@ -287,6 +287,10 @@ export interface Order {
   sgst_total: number;
   grand_total: number;
   created_at: string;
+  sale_date?: string;
+  printed_at?: string;
+  print_count?: number;
+  whatsapp_shared_at?: string;
   items: OrderItem[];
   payments: Payment[];
 }

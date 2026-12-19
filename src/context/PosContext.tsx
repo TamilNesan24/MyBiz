@@ -153,6 +153,10 @@ interface PosContextValue {
   createCategory: (name: string) => Promise<Category>;
   completeOrder: (payments: CreateOrderInput['payments']) => Promise<Order>;
   voidOrder: (orderId: string, reason: string) => Promise<Order>;
+  markOrderDelivered: (
+    orderId: string,
+    channel: 'print' | 'whatsapp'
+  ) => Promise<Order | null>;
   updateOutletConfig: (
     input: Omit<UpdateOutletDetailsInput, 'scope'>
   ) => Promise<Outlet>;
@@ -1290,6 +1294,29 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [loadSnapshot, scope, showToast]
   );
 
+  const markOrderDelivered = useCallback(
+    async (orderId: string, channel: 'print' | 'whatsapp') => {
+      if (!posRepository.recordOrderDelivery) return null;
+      try {
+        const updated = await posRepository.recordOrderDelivery(scope, orderId, channel);
+        setSnapshot((prev) =>
+          prev
+            ? {
+                ...prev,
+                orders: prev.orders.map((o) =>
+                  o.order_id === orderId ? updated : o
+                ),
+              }
+            : prev
+        );
+        return updated;
+      } catch {
+        return null;
+      }
+    },
+    [scope]
+  );
+
   const updateOutletConfig = useCallback(
     async (input: Omit<UpdateOutletDetailsInput, 'scope'>) => {
       setIsMutating(true);
@@ -1917,6 +1944,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     createCategory,
     completeOrder,
     voidOrder,
+    markOrderDelivered,
     updateOutletConfig,
     saveShiftReconciliation,
     logStockMovement,

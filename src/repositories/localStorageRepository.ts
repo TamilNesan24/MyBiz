@@ -644,6 +644,13 @@ export class LocalStoragePosRepository implements PosRepository {
       sgst_total: input.sgst_total,
       grand_total: input.grand_total,
       created_at: now,
+      sale_date: (() => {
+        const d = new Date(now);
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+      })(),
       items: orderItems,
       payments,
     };
@@ -670,6 +677,33 @@ export class LocalStoragePosRepository implements PosRepository {
     order.void_reason = reason.trim() || 'Cancelled bill';
     order.voided_at = new Date().toISOString();
 
+    this.writeDb(db);
+    return order;
+  }
+
+  async recordOrderDelivery(
+    scope: TenantContextScope,
+    orderId: string,
+    channel: 'print' | 'whatsapp'
+  ): Promise<Order> {
+    await delay(20);
+    const db = this.readDb();
+    const order = db.orders.find((o) => o.order_id === orderId);
+    if (!order) {
+      throw new Error('Order not found.');
+    }
+    assertScopeMatch(order, scope, 'Order');
+    const now = new Date().toISOString();
+    if (!order.sale_date) {
+      const d = new Date(order.created_at);
+      order.sale_date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    if (channel === 'print') {
+      order.printed_at = now;
+      order.print_count = (order.print_count ?? 0) + 1;
+    } else {
+      order.whatsapp_shared_at = now;
+    }
     this.writeDb(db);
     return order;
   }

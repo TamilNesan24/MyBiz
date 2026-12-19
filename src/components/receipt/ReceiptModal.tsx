@@ -17,24 +17,22 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   outlet,
   onClose,
 }) => {
-  const { snapshot, showToast } = usePos();
+  const { snapshot, markOrderDelivered, showToast } = usePos();
   const printer = usePrinter();
   const [paperWidth, setPaperWidth] = useState<ReceiptWidth>(
     outlet.settings.receipt_width
   );
   const [waCopied, setWaCopied] = useState(false);
   const [hasTriggeredPrint, setHasTriggeredPrint] = useState(false);
+  const [hasSharedWa, setHasSharedWa] = useState(Boolean(order.whatsapp_shared_at));
   const printButtonRef = useRef<HTMLButtonElement>(null);
   const doneButtonRef = useRef<HTMLButtonElement>(null);
   const wasAutoPrinted =
     Boolean(printer.lastPrintedSlip) &&
     printer.lastPrintedSlip?.title === `Bill ${order.order_number}`;
-  const isPrinted = wasAutoPrinted || hasTriggeredPrint;
+  const isPrinted = wasAutoPrinted || hasTriggeredPrint || Boolean(order.printed_at);
+  const saleDateLabel = order.sale_date || order.created_at.slice(0, 10);
   const storeSubdomain = formatMyBizSubdomain(snapshot?.tenant.slug);
-  const canShareWhatsApp =
-    snapshot?.tenant.plan === 'premium' &&
-    Boolean(snapshot?.social_config?.is_whatsapp_connected) &&
-    Boolean(snapshot?.social_config?.send_bill_receipt_on_wa ?? true);
 
   const taxSlabs = useMemo(() => {
     const map = new Map<
@@ -66,7 +64,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     });
   }, [order.created_at]);
 
-  const handleCopyWhatsAppBill = async () => {
+  const handleCopyWhatsAppBill = useCallback(async () => {
     const itemLines = order.items.map((item) => {
       const unitLabel = formatQty(item.qty, item.unit);
       const cutInfo = item.prep_note ? ` (${item.prep_note})` : '';
@@ -112,43 +110,47 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     }
 
     setWaCopied(true);
+    setHasSharedWa(true);
+    void markOrderDelivered(order.order_id, 'whatsapp');
     showToast(
       'success',
       order.customer_phone
-        ? `Formatted WhatsApp bill copied for ${order.customer_phone}`
-        : `Formatted WhatsApp bill ${order.order_number} copied`
+        ? `WhatsApp bill copied & saved to ${saleDateLabel} for ${order.customer_phone}`
+        : `WhatsApp bill ${order.order_number} copied & saved to ${saleDateLabel}`
     );
     window.setTimeout(() => setWaCopied(false), 2200);
-  };
+  }, [formattedTime, markOrderDelivered, order, outlet, saleDateLabel, showToast, storeSubdomain]);
 
   const handlePrint = useCallback(() => {
     if (printer.isPrinting) return;
     setHasTriggeredPrint(true);
+    void markOrderDelivered(order.order_id, 'print');
     if (printer.isConnected) {
       void printer
         .printOrderReceipt(order, outlet, { allowBrowserFallback: true })
         .then((res) => {
-          if (res.ok) showToast('success', res.message);
+          if (res.ok) showToast('success', `${res.message} · Saved to ${saleDateLabel}`);
           else showToast('error', res.message);
         });
     } else {
       window.print();
+      showToast('success', `Bill ${order.order_number} saved to ${saleDateLabel}`);
     }
-  }, [order, outlet, printer, showToast]);
+  }, [markOrderDelivered, order, outlet, printer, saleDateLabel, showToast]);
 
   // Auto-focus primary action (Print first, or New Bill if already printed)
   useEffect(() => {
     const id = window.setTimeout(() => {
-      if (isPrinted) {
+      if (isPrinted || hasSharedWa) {
         doneButtonRef.current?.focus();
       } else {
         printButtonRef.current?.focus();
       }
     }, 0);
     return () => window.clearTimeout(id);
-  }, [isPrinted]);
+  }, [hasSharedWa, isPrinted]);
 
-  // Keyboard flow: Enter prints (then closes to New Bill), P reprints, Esc closes
+  // Keyboard flow: Enter prints (then closes to New Bill), P reprints, W copies WhatsApp bill, Esc closes
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -162,9 +164,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         handlePrint();
         return;
       }
+      if (e.key.toLowerCase() === 'w') {
+        e.preventDefault();
+        void handleCopyWhatsAppBill();
+        return;
+      }
       if (e.key === 'Enter' && (e.target as HTMLElement | null)?.tagName !== 'BUTTON') {
         e.preventDefault();
-        if (isPrinted) {
+        if (isPrinted || hasSharedWa) {
           onClose();
         } else {
           handlePrint();
@@ -173,7 +180,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [handlePrint, isPrinted, onClose]);
+  }, [handleCopyWhatsAppBill, handlePrint, hasSharedWa, isPrinted, onClose]);
 
   return (
     <div
@@ -195,7 +202,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               )}
             </h2>
             <p className="text-xs text-slate-300 font-mono">
-              {order.order_number} · {outlet.code}
+              {order.order_number} · Saved to {saleDateLabel}
+              {hasSharedWa ? ' · WhatsApp Sent' : ''}
             </p>
           </div>
 
@@ -222,20 +230,18 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               ))}
             </div>
 
-            {canShareWhatsApp && (
-              <button
-                type="button"
-                onClick={() => void handleCopyWhatsAppBill()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg min-h-[38px] whitespace-nowrap shrink-0"
-              >
-                {waCopied ? (
-                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                ) : (
-                  <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-                {waCopied ? 'Copied WA Bill' : 'WhatsApp Bill'}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => void handleCopyWhatsAppBill()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg min-h-[38px] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              {waCopied ? (
+                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {waCopied ? 'Copied WA Bill' : 'WhatsApp (W)'}
+            </button>
 
             <button
               ref={printButtonRef}

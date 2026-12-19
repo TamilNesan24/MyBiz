@@ -9,6 +9,7 @@ interface HeaderProps {
 
 const VIEW_LABELS: Record<AppView, string> = {
   pos: 'Billing',
+  sales: 'Sales & Bills',
   items: 'Items & Prices',
   social: 'Social Media',
   terminals: 'Shop Computer',

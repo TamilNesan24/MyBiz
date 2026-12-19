@@ -265,6 +265,11 @@ export interface PosRepository {
   createCategory?(input: SaveCategoryInput): Promise<Category>;
   createOrder(input: CreateOrderInput): Promise<Order>;
   voidOrder(scope: TenantContextScope, orderId: string, reason: string): Promise<Order>;
+  recordOrderDelivery?(
+    scope: TenantContextScope,
+    orderId: string,
+    channel: 'print' | 'whatsapp'
+  ): Promise<Order>;
   updateOutletConfig(input: UpdateOutletDetailsInput): Promise<Outlet>;
   saveShiftReconciliation(input: SaveReconciliationInput): Promise<ShiftReconciliation>;
   logStockEntry(input: LogStockEntryInput): Promise<StockLogEntry>;

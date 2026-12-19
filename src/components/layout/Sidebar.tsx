@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import {
+  CalendarDays,
   LogOut,
   Monitor,
   PanelLeftClose,
@@ -67,9 +68,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       id: 'pos',
       label: 'Billing',
-      helper: 'Make customer bills',
+      helper: 'Select items & pay',
       icon: <ShoppingCart className="w-5 h-5 shrink-0" aria-hidden="true" />,
       badge: cartLines.length > 0 ? cartLines.length : undefined,
+    },
+    {
+      id: 'sales',
+      label: 'Sales & Bills',
+      helper: 'Daily sales & analytics',
+      icon: <CalendarDays className="w-5 h-5 shrink-0" aria-hidden="true" />,
     },
     {
       id: 'items',

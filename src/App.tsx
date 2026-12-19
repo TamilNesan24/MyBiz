@@ -6,6 +6,7 @@ import { SimpleItemsView } from './components/items/SimpleItemsView';
 import { Sidebar } from './components/layout/Sidebar';
 import { PosBillingView } from './components/pos/PosBillingView';
 import { ReceiptModal } from './components/receipt/ReceiptModal';
+import { DailySalesView } from './components/sales/DailySalesView';
 import { ShopsAndPlanView } from './components/shops/ShopsAndPlanView';
 import { SocialHubView } from './components/social/SocialHubView';
 import { PosTerminalShell } from './components/terminals/PosTerminalShell';
@@ -107,6 +108,9 @@ const PosWorkspace: React.FC = () => {
                   onOpenReceipt={(order) => setReceiptOrder(order)}
                   focusSearchTick={focusSearchTick}
                 />
+              )}
+              {activeView === 'sales' && (
+                <DailySalesView onOpenReceipt={(order) => setReceiptOrder(order)} />
               )}
               {activeView === 'items' && <SimpleItemsView />}
               {activeView === 'social' && <SocialHubView />}
