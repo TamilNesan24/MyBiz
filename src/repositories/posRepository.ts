@@ -1,5 +1,6 @@
 import {
   BotRule,
+  Category,
   Customer,
   EnquiryStatus,
   GstRate,
@@ -72,15 +73,21 @@ export interface SaveProductInput {
   scope: TenantContextScope;
   product_id?: string;
   category_id: string;
-  sku: string;
+  sku?: string;
   name: string;
   unit: UnitType;
   price_inr: number;
-  gst_rate: GstRate;
-  stock_qty: number;
-  low_stock_threshold: number;
+  gst_rate?: GstRate;
+  stock_qty?: number;
+  low_stock_threshold?: number;
   prep_note?: string;
+  image_url?: string;
   is_active: boolean;
+}
+
+export interface SaveCategoryInput {
+  scope: TenantContextScope;
+  name: string;
 }
 
 export interface UpdateOutletDetailsInput {
@@ -176,6 +183,7 @@ export interface SaveOutletTerminalInput {
   terminal_label: string;
   is_enabled: boolean;
   require_pin: boolean;
+  device_whitelist_enabled: boolean;
   allowed_modules: TerminalModule[];
 }
 
@@ -188,11 +196,26 @@ export interface SaveStaffMemberInput {
   is_active: boolean;
 }
 
+export interface RequestDeviceWhitelistInput {
+  outlet_slug: string;
+  device_id: string;
+  label: string;
+  browser_summary: string;
+}
+
+export interface ApproveWhitelistedDeviceInput {
+  scope: TenantContextScope;
+  device_id: string;
+  label: string;
+  browser_summary: string;
+}
+
 export interface VerifyTerminalPinInput {
   outlet_slug: string;
   access_token: string;
   pin: string;
   user_id?: string;
+  device_id?: string;
 }
 
 /**
@@ -207,6 +230,8 @@ export interface PosRepository {
   upsertCustomer(input: UpsertCustomerInput): Promise<Customer>;
   recordKhataTransaction(input: RecordKhataInput): Promise<KhataTransaction>;
   saveProduct(input: SaveProductInput): Promise<Product>;
+  deleteProduct?(scope: TenantContextScope, productId: string): Promise<void>;
+  createCategory?(input: SaveCategoryInput): Promise<Category>;
   createOrder(input: CreateOrderInput): Promise<Order>;
   voidOrder(scope: TenantContextScope, orderId: string, reason: string): Promise<Order>;
   updateOutletConfig(input: UpdateOutletDetailsInput): Promise<Outlet>;
@@ -219,17 +244,32 @@ export interface PosRepository {
   createSalesEnquiry?(input: CreateSalesEnquiryInput): Promise<SalesEnquiry>;
   updateSalesEnquiry?(input: UpdateSalesEnquiryInput): Promise<SalesEnquiry>;
 
-  // Owner-managed per-shop POS terminal endpoints & cashier PINs
+  // Owner-managed per-shop POS terminal endpoint, single-device whitelist & cashier PINs
   listTenantTerminals?(
     tenantId: string
   ): Promise<{ terminals: OutletTerminal[]; staff: User[] }>;
   saveOutletTerminal?(input: SaveOutletTerminalInput): Promise<OutletTerminal>;
   rotateTerminalToken?(scope: TenantContextScope): Promise<OutletTerminal>;
   saveStaffMember?(input: SaveStaffMemberInput): Promise<User>;
-  resolvePosTerminal?(outletSlug: string): Promise<TerminalResolution>;
+  approveWhitelistedDevice?(
+    input: ApproveWhitelistedDeviceInput
+  ): Promise<OutletTerminal>;
+  revokeWhitelistedDevice?(scope: TenantContextScope): Promise<OutletTerminal>;
+  dismissDeviceRequest?(
+    scope: TenantContextScope,
+    deviceId: string
+  ): Promise<OutletTerminal>;
+  resolvePosTerminal?(
+    outletSlug: string,
+    deviceId?: string
+  ): Promise<TerminalResolution>;
+  requestDeviceWhitelist?(
+    input: RequestDeviceWhitelistInput
+  ): Promise<TerminalResolution>;
   verifyTerminalAccessKey?(
     outletSlug: string,
-    accessKey: string
+    accessKey: string,
+    deviceId?: string
   ): Promise<TerminalResolution>;
   verifyTerminalPin?(input: VerifyTerminalPinInput): Promise<SafeTerminalStaff>;
 

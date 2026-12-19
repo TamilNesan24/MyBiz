@@ -1,15 +1,12 @@
 import React, { useMemo } from 'react';
 import {
-  LayoutDashboard,
-  MonitorSmartphone,
-  Package,
+  LogOut,
+  Monitor,
   PanelLeftClose,
   PanelLeftOpen,
-  ReceiptText,
-  Settings,
   ShoppingCart,
+  Tag,
   User as UserIcon,
-  Users,
   X,
 } from 'lucide-react';
 import { usePos } from '../../context/PosContext';
@@ -47,70 +44,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
   mobileOpen,
   onCloseMobile,
 }) => {
-  const { snapshot, activeUser, activeView, setActiveView, cartLines, activeSubdomain } =
+  const { snapshot, activeUser, activeView, setActiveView, cartLines, signOutOwner } =
     usePos();
 
   const outlet = snapshot?.outlet;
   const uiConfig = outlet?.ui_config ?? snapshot?.tenant.ui_config;
   const showBadges = uiConfig?.showSidebarBadges ?? true;
 
-  const lowStockCount = useMemo(() => {
-    if (!snapshot) return 0;
-    return snapshot.products.filter(
-      (p) => p.is_active && p.stock_qty <= p.low_stock_threshold
-    ).length;
-  }, [snapshot]);
+  const pendingDeviceCount = snapshot?.terminal?.pending_device_requests?.length ?? 0;
 
   const navItems: {
     id: AppView;
     label: string;
+    helper: string;
     icon: React.ReactNode;
     badge?: number;
     tag?: string;
   }[] = [
     {
-      id: 'dashboard',
-      label: 'Dashboard',
-      icon: <LayoutDashboard className="w-4 h-4 shrink-0" aria-hidden="true" />,
-    },
-    {
       id: 'pos',
-      label: 'POS Billing / Sale',
-      icon: <ShoppingCart className="w-4 h-4 shrink-0" aria-hidden="true" />,
+      label: 'Billing',
+      helper: 'Make customer bills',
+      icon: <ShoppingCart className="w-5 h-5 shrink-0" aria-hidden="true" />,
       badge: cartLines.length > 0 ? cartLines.length : undefined,
     },
     {
       id: 'items',
-      label: 'Items & Stock',
-      icon: <Package className="w-4 h-4 shrink-0" aria-hidden="true" />,
-      badge: lowStockCount > 0 ? lowStockCount : undefined,
-    },
-    {
-      id: 'orders',
-      label: 'Orders & Shift',
-      icon: <ReceiptText className="w-4 h-4 shrink-0" aria-hidden="true" />,
-    },
-    {
-      id: 'parties',
-      label: 'Parties (Khata)',
-      icon: <Users className="w-4 h-4 shrink-0" aria-hidden="true" />,
-      badge: snapshot && snapshot.customers.length > 0 ? snapshot.customers.length : undefined,
+      label: 'Items & Prices',
+      helper: 'Add or change rates',
+      icon: <Tag className="w-5 h-5 shrink-0" aria-hidden="true" />,
     },
     {
       id: 'social',
       label: 'Social Media',
-      icon: <SocialMediaLogo className="w-4 h-4 shrink-0" />,
+      helper: 'WhatsApp & offers',
+      icon: <SocialMediaLogo className="w-5 h-5 shrink-0" />,
       tag: 'BETA',
     },
     {
       id: 'terminals',
-      label: 'Shop Terminals',
-      icon: <MonitorSmartphone className="w-4 h-4 shrink-0" aria-hidden="true" />,
-    },
-    {
-      id: 'settings',
-      label: 'Settings',
-      icon: <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />,
+      label: 'Shop Computer',
+      helper: 'Approve billing PC',
+      icon: <Monitor className="w-5 h-5 shrink-0" aria-hidden="true" />,
+      badge: pendingDeviceCount > 0 ? pendingDeviceCount : undefined,
     },
   ];
 
@@ -120,7 +96,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const brandInitials = useMemo(() => {
-    const label = uiConfig?.brandBadgeText || snapshot?.tenant.name || 'MP';
+    const label = uiConfig?.brandBadgeText || snapshot?.tenant.name || 'MB';
     return label
       .split(/\s+/)
       .slice(0, 2)
@@ -136,7 +112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="h-16 px-4 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 bg-brand-primary"
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold shrink-0 bg-brand-primary"
               aria-hidden="true"
             >
               {brandInitials}
@@ -144,10 +120,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {!isCollapsed && (
               <div className="min-w-0">
                 <div className="text-sm font-bold tracking-tight text-white truncate">
-                  MyBiz
+                  {snapshot?.tenant.name || 'MyBiz'}
                 </div>
-                <div className="text-[11px] font-mono text-slate-400 truncate">
-                  {activeSubdomain}
+                <div className="text-xs text-slate-400 truncate">
+                  Shop Billing
                 </div>
               </div>
             )}
@@ -157,7 +133,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={onCloseMobile}
-              aria-label="Close navigation menu"
+              aria-label="Close menu"
               className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
             >
               <X className="w-4 h-4" />
@@ -167,7 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={onToggleCollapse}
               aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={isCollapsed ? 'Expand menu' : 'Collapse menu'}
               className="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
             >
               {isCollapsed ? (
@@ -179,8 +155,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Navigation Links */}
-        <nav aria-label="Workspace sidebar navigation" className="flex-1 px-2.5 py-4 space-y-1 overflow-y-auto">
+        {/* Simple Plain-English Navigation */}
+        <nav aria-label="Main menu" className="flex-1 px-2.5 py-4 space-y-1.5 overflow-y-auto">
           {navItems.map((item) => {
             const isActive = activeView === item.id;
             return (
@@ -188,23 +164,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectView(item.id)}
-                title={
-                  isCollapsed
-                    ? item.tag
-                      ? `${item.label} (${item.tag})`
-                      : item.label
-                    : undefined
-                }
-                className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
+                title={isCollapsed ? `${item.label} — ${item.helper}` : undefined}
+                className={`w-full flex items-center justify-between gap-2.5 px-3 py-3 rounded-xl text-left transition-colors min-h-[52px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
                   isActive
                     ? 'bg-brand-primary font-semibold shadow-sm'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                    : 'text-slate-200 hover:text-white hover:bg-slate-800/80'
                 }`}
               >
                 <span className="flex items-center gap-3 min-w-0">
                   {item.icon}
                   {!isCollapsed && (
-                    <span className="truncate whitespace-nowrap">{item.label}</span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold leading-tight truncate">
+                        {item.label}
+                      </span>
+                      <span
+                        className={`block text-[11px] leading-tight mt-0.5 truncate ${
+                          isActive ? 'opacity-85' : 'text-slate-400'
+                        }`}
+                      >
+                        {item.helper}
+                      </span>
+                    </span>
                   )}
                 </span>
 
@@ -220,10 +201,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                 {!isCollapsed && showBadges && item.badge !== undefined && (
                   <span
-                    className={`font-mono tabular-nums text-xs px-1.5 py-0.5 rounded ${
+                    className={`font-mono tabular-nums text-xs font-bold px-2 py-0.5 rounded-lg ${
                       isActive
                         ? 'bg-black/20 text-white'
-                        : 'text-slate-400'
+                        : item.id === 'terminals'
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'bg-slate-800 text-slate-200'
                     }`}
                   >
                     {item.badge}
@@ -234,14 +217,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </nav>
 
-        {/* Footer Cashier & Outlet Context */}
-        <div className="p-3 border-t border-slate-800 space-y-1.5 shrink-0">
+        {/* Active Shop Footer */}
+        <div className="p-3 border-t border-slate-800 space-y-2 shrink-0">
           {!isCollapsed && outlet && (
-            <div className="px-2 py-1.5 rounded-lg bg-slate-800/60 border border-slate-800">
-              <div className="text-[11px] font-mono text-slate-400 truncate">
-                {outlet.code} · {outlet.profile === 'restaurant' ? 'Restaurant' : 'Retail Weight'}
-              </div>
-              <div className="text-xs font-medium text-slate-200 truncate">
+            <div className="px-3 py-2 rounded-xl bg-slate-800/70">
+              <div className="text-[11px] text-slate-400">Open Shop</div>
+              <div className="text-xs font-semibold text-white truncate">
                 {outlet.name}
               </div>
             </div>
@@ -249,17 +230,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {activeUser && (
             <div
-              className={`flex items-center gap-2 px-2 py-1.5 text-xs text-slate-300 ${
-                isCollapsed ? 'justify-center' : ''
+              className={`flex items-center justify-between gap-2 px-2 py-1 text-xs text-slate-300 ${
+                isCollapsed ? 'flex-col' : ''
               }`}
             >
-              <UserIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-              {!isCollapsed && (
-                <div className="min-w-0 truncate">
-                  <span className="font-medium text-slate-100">{activeUser.name}</span>
-                  <span className="text-slate-500"> · {activeUser.role}</span>
-                </div>
-              )}
+              <div className="flex items-center gap-2 min-w-0">
+                <UserIcon className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                {!isCollapsed && (
+                  <div className="min-w-0">
+                    <div className="truncate font-bold text-white leading-tight">
+                      {activeUser.name}
+                    </div>
+                    <div className="text-[11px] capitalize text-slate-400 leading-tight">
+                      {activeUser.role}
+                      {activeUser.phone ? ` · ${activeUser.phone}` : ''}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={signOutOwner}
+                title="Sign out"
+                aria-label="Sign out"
+                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
+              >
+                <LogOut className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
           )}
         </div>
@@ -269,16 +267,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Desktop Left Sidebar */}
       <aside
         className={`hidden lg:block shrink-0 transition-[width] duration-150 ${
-          collapsed ? 'w-[72px]' : 'w-[248px]'
+          collapsed ? 'w-[74px]' : 'w-[252px]'
         }`}
       >
         <div className="sticky top-0 h-screen">{sidebarContent(false)}</div>
       </aside>
 
-      {/* Tablet/Mobile Slide-Over Sidebar Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
@@ -286,7 +282,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative w-64 max-w-[82vw] h-full z-10">
+          <div className="relative w-68 max-w-[84vw] h-full z-10">
             {sidebarContent(true)}
           </div>
         </div>

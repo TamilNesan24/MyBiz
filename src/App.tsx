@@ -1,23 +1,22 @@
 import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
-import { DashboardView } from './components/dashboard/DashboardView';
+import { OwnerMobileLoginScreen } from './components/auth/OwnerMobileLoginScreen';
 import { Header } from './components/Header';
-import { ItemsAndStockView } from './components/items/ItemsAndStockView';
+import { SimpleItemsView } from './components/items/SimpleItemsView';
 import { Sidebar } from './components/layout/Sidebar';
-import { OrdersAndShiftView } from './components/orders/OrdersAndShiftView';
-import { PartiesKhataView } from './components/parties/PartiesKhataView';
 import { PosBillingView } from './components/pos/PosBillingView';
 import { ReceiptModal } from './components/receipt/ReceiptModal';
-import { SettingsView } from './components/settings/SettingsView';
 import { SocialHubView } from './components/social/SocialHubView';
 import { PosTerminalShell } from './components/terminals/PosTerminalShell';
 import { ShopTerminalsAdminView } from './components/terminals/ShopTerminalsAdminView';
 import { PosProvider, usePos } from './context/PosContext';
+import { ScaleProvider } from './context/ScaleContext';
 import { Order } from './types/pos';
 
 const PosWorkspace: React.FC = () => {
   const {
     appMode,
+    ownerSession,
     snapshot,
     activeView,
     isLoading,
@@ -33,9 +32,14 @@ const PosWorkspace: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  // Strict locked endpoint shell when opened via /pos/:outletSlug?k=<token>
+  // Strict single-device locked POS endpoint when opened via /{shopid}/pos
   if (appMode === 'pos_terminal') {
     return <PosTerminalShell />;
+  }
+
+  // Owner mobile-number login gate for Admin Portal
+  if (!ownerSession) {
+    return <OwnerMobileLoginScreen />;
   }
 
   return (
@@ -78,11 +82,11 @@ const PosWorkspace: React.FC = () => {
           </div>
         )}
 
-        {/* Main Content Viewport */}
+        {/* Main Admin Portal Content Viewport */}
         <main className="flex-1 min-w-0">
           {error ? (
             <div className="max-w-lg mx-auto mt-16 p-6 bg-white border border-red-200 rounded-xl text-center space-y-2">
-              <h2 className="text-base font-bold text-red-700">Failed to load outlet workspace</h2>
+              <h2 className="text-base font-bold text-red-700">Failed to load admin workspace</h2>
               <p className="text-xs text-slate-600">{error}</p>
             </div>
           ) : isLoading && !snapshot ? (
@@ -95,22 +99,12 @@ const PosWorkspace: React.FC = () => {
             </div>
           ) : (
             <>
-              {activeView === 'dashboard' && (
-                <DashboardView onOpenReceipt={(order) => setReceiptOrder(order)} />
-              )}
               {activeView === 'pos' && (
                 <PosBillingView onOpenReceipt={(order) => setReceiptOrder(order)} />
               )}
-              {activeView === 'items' && <ItemsAndStockView />}
-              {activeView === 'orders' && (
-                <OrdersAndShiftView onOpenReceipt={(order) => setReceiptOrder(order)} />
-              )}
-              {activeView === 'parties' && (
-                <PartiesKhataView onOpenReceipt={(order) => setReceiptOrder(order)} />
-              )}
+              {activeView === 'items' && <SimpleItemsView />}
               {activeView === 'social' && <SocialHubView />}
               {activeView === 'terminals' && <ShopTerminalsAdminView />}
-              {activeView === 'settings' && <SettingsView />}
             </>
           )}
         </main>
@@ -136,11 +130,11 @@ const PosWorkspace: React.FC = () => {
           <div className="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-2xl p-5 space-y-4">
             <div>
               <h2 id="switch-guard-title" className="text-base font-bold text-slate-900">
-                Switch outlet and clear current cart?
+                Switch shop and clear current cart?
               </h2>
               <p className="text-xs text-slate-600 mt-1">
                 Switching to <span className="font-semibold">{pendingSwitch.outlet_name}</span>{' '}
-                will discard the active items in your current bill to keep tenant/outlet carts strictly isolated.
+                will discard the active items in your current bill to keep shop carts isolated.
               </p>
             </div>
             <div className="flex items-center justify-end gap-2">
@@ -156,7 +150,7 @@ const PosWorkspace: React.FC = () => {
                 onClick={confirmPendingSwitch}
                 className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold min-h-[40px]"
               >
-                Discard & Switch
+                Discard &amp; Switch
               </button>
             </div>
           </div>
@@ -169,7 +163,9 @@ const PosWorkspace: React.FC = () => {
 export default function App() {
   return (
     <PosProvider>
-      <PosWorkspace />
+      <ScaleProvider>
+        <PosWorkspace />
+      </ScaleProvider>
     </PosProvider>
   );
 }

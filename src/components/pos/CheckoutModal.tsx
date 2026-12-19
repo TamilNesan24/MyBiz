@@ -100,8 +100,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   const quickCashNotes = useMemo(() => {
     const exact = grandTotal;
-    const candidates = [500, 1000, 2000].filter((n) => n > exact);
-    return [exact, ...candidates];
+    const candidates = [50, 100, 200, 500, 1000, 2000].filter((n) => n > exact);
+    return [exact, ...candidates.slice(0, 4)];
   }, [grandTotal]);
 
   return (
@@ -115,11 +115,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         {/* Modal Header */}
         <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
           <div>
-            <h2 id="checkout-dialog-title" className="text-base font-bold">
-              Collect Payment
+            <h2 id="checkout-dialog-title" className="text-lg font-bold">
+              Collect Bill
             </h2>
             <p className="text-xs text-slate-300">
-              Select payment mode or split tender across Cash + UPI
+              Choose how the customer is paying
             </p>
           </div>
           <button
@@ -134,9 +134,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
         <div className="p-5 space-y-5">
           {/* Amount Due Display */}
-          <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 flex items-center justify-between">
-            <span className="text-sm font-medium text-slate-600">Total Payable</span>
-            <span className="text-2xl font-bold font-mono tabular-nums text-slate-900">
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-center justify-between">
+            <span className="text-sm font-bold text-slate-700">Amount to Pay</span>
+            <span className="text-3xl font-bold font-mono tabular-nums text-slate-900">
               {formatInr(grandTotal)}
             </span>
           </div>
@@ -174,8 +174,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           {tenderMode === 'cash' && (
             <div className="space-y-3">
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-slate-700">
-                  Cash Received (INR)
+                <span className="text-sm font-semibold text-slate-800">
+                  Cash Given by Customer (₹)
                 </span>
                 <input
                   type="number"
@@ -183,7 +183,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   step="1"
                   value={cashTendered}
                   onChange={(e) => setCashTendered(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-lg font-mono tabular-nums font-bold border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                  className="w-full px-3.5 py-2.5 text-xl font-mono tabular-nums font-bold border border-slate-300 rounded-xl focus:outline-none focus:border-brand-primary"
                 />
               </label>
 
@@ -193,7 +193,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     key={amt}
                     type="button"
                     onClick={() => setCashTendered(String(amt))}
-                    className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-mono tabular-nums font-semibold text-slate-800 min-h-[36px]"
+                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-mono tabular-nums font-bold text-slate-800 min-h-[38px]"
                   >
                     {index === 0 ? `Exact (${formatInr(amt)})` : formatInr(amt)}
                   </button>
@@ -201,8 +201,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-sm">
-                <span className="text-slate-600">Change to Return</span>
-                <span className="font-mono tabular-nums font-bold text-slate-900">
+                <span className="font-semibold text-slate-700">Return Change</span>
+                <span className="text-lg font-mono tabular-nums font-bold text-emerald-700">
                   {formatInr(cashChangeDue)}
                 </span>
               </div>
@@ -218,15 +218,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           {tenderMode === 'upi' && (
             <div className="space-y-3">
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-slate-700">
-                  UPI Transaction Reference (Optional)
+                <span className="text-xs font-semibold text-slate-700">
+                  GPay / PhonePe Note (optional)
                 </span>
                 <input
                   type="text"
                   value={upiReference}
                   onChange={(e) => setUpiReference(e.target.value)}
-                  placeholder="e.g. UTR / GPay Ref ID"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                  placeholder="Optional reference number"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:border-brand-primary"
                 />
               </label>
             </div>
@@ -235,15 +235,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           {tenderMode === 'card' && (
             <div className="space-y-3">
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-slate-700">
-                  Card Approval / Last 4 Digits (Optional)
+                <span className="text-xs font-semibold text-slate-700">
+                  Card Note (optional)
                 </span>
                 <input
                   type="text"
                   value={cardReference}
                   onChange={(e) => setCardReference(e.target.value)}
-                  placeholder="e.g. VISA-4412"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                  placeholder="Optional last 4 digits"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:border-brand-primary"
                 />
               </label>
             </div>
@@ -322,7 +322,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               onClick={handleConfirm}
               className="flex-[2] py-3 px-4 rounded-lg bg-brand-primary disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-sm font-semibold min-h-[44px]"
             >
-              {isMutating ? 'Processing...' : 'Complete & Print Receipt'}
+              {isMutating ? 'Saving...' : 'Finish & Print Bill'}
             </button>
           </div>
         </div>

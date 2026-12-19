@@ -673,18 +673,25 @@ export class SupabasePosRepository implements PosRepository {
     const supabase = getSupabaseClient();
     await this.getAuthenticatedUserId();
 
-    const halfGst = roundPaise(input.gst_rate / 2);
+    const gstRate = input.gst_rate ?? 0;
+    const halfGst = roundPaise(gstRate / 2);
+    const cleanCode =
+      input.name
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '')
+        .slice(0, 4) || 'ITEM';
     const payload = {
       category_id: input.category_id,
-      sku: input.sku.trim().toUpperCase(),
+      sku: input.sku?.trim().toUpperCase() || `${cleanCode}-${Date.now().toString().slice(-4)}`,
       name: input.name.trim(),
       sell_unit: input.unit,
       is_weight_item: input.unit === 'kg' || input.unit === 'g',
       price_inr: Math.max(0, roundPaise(input.price_inr)),
       cgst_rate: halfGst,
-      sgst_rate: roundPaise(input.gst_rate - halfGst),
-      stock_qty: Math.max(0, roundWeight(input.stock_qty)),
-      low_stock_threshold: Math.max(0, roundWeight(input.low_stock_threshold)),
+      sgst_rate: roundPaise(gstRate - halfGst),
+      stock_qty: Math.max(0, roundWeight(input.stock_qty ?? 0)),
+      low_stock_threshold: Math.max(0, roundWeight(input.low_stock_threshold ?? 0)),
       prep_note: input.prep_note?.trim() || null,
       is_active: input.is_active,
     };
@@ -882,16 +889,23 @@ export class SupabasePosRepository implements PosRepository {
     return mapWastageLog(unwrap(rowRes.data as DbWastageLogRow | null, rowRes.error, 'Fetch stock log'));
   }
 
-  async resolvePosTerminal(outletSlug: string): Promise<TerminalResolution> {
+  async resolvePosTerminal(
+    outletSlug: string,
+    deviceId?: string
+  ): Promise<TerminalResolution> {
     const supabase = getSupabaseClient();
     const { data, error } = await supabase.rpc('resolve_pos_terminal', {
       p_outlet_slug: outletSlug,
+      p_device_id: deviceId ?? null,
     });
     if (error || !data) {
       return { status: 'invalid_link' };
     }
     const res = data as {
-      status: 'invalid_link' | 'paused' | 'key_required' | 'pin_locked';
+      status: 'invalid_link' | 'paused' | 'device_blocked' | 'key_required' | 'pin_locked';
+      device_block_reason?: 'no_device_approved' | 'different_device_bound' | 'pending_approval';
+      current_device_id?: string;
+      bound_device_label?: string;
       tenant?: DbTenantRow;
       outlet?: DbOutletRow;
       terminal?: Omit<OutletTerminal, 'access_token'>;
@@ -899,6 +913,9 @@ export class SupabasePosRepository implements PosRepository {
     };
     return {
       status: res.status,
+      device_block_reason: res.device_block_reason,
+      current_device_id: res.current_device_id,
+      bound_device_label: res.bound_device_label,
       tenant: res.tenant ? mapTenant(res.tenant) : undefined,
       outlet: res.outlet ? mapOutlet(res.outlet) : undefined,
       terminal: res.terminal,
@@ -908,7 +925,8 @@ export class SupabasePosRepository implements PosRepository {
 
   async verifyTerminalAccessKey(
     outletSlug: string,
-    accessKey: string
+    accessKey: string,
+    _deviceId?: string
   ): Promise<TerminalResolution> {
     const supabase = getSupabaseClient();
     const { data, error } = await supabase.rpc('verify_terminal_access_key', {
@@ -919,7 +937,7 @@ export class SupabasePosRepository implements PosRepository {
       throw new Error(error?.message || 'Incorrect 6-digit shop access key.');
     }
     const res = data as {
-      status: 'invalid_link' | 'paused' | 'key_required' | 'pin_locked';
+      status: 'invalid_link' | 'paused' | 'device_blocked' | 'key_required' | 'pin_locked';
       tenant?: DbTenantRow;
       outlet?: DbOutletRow;
       terminal?: Omit<OutletTerminal, 'access_token'>;

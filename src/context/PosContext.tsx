@@ -17,6 +17,7 @@ import {
   AppView,
   BotRule,
   CartLineInput,
+  Category,
   Customer,
   KhataTransaction,
   KhataTxType,
@@ -25,6 +26,7 @@ import {
   Outlet,
   OutletSnapshot,
   OutletTerminal,
+  OwnerSession,
   Product,
   SafeTerminalStaff,
   SalesEnquiry,
@@ -43,10 +45,15 @@ import {
   User,
 } from '../types/pos';
 import {
+  ApproveWhitelistedDeviceInput,
   SaveOutletTerminalInput,
   SaveStaffMemberInput,
 } from '../repositories/posRepository';
 import { calculateCartTotals } from '../utils/currency';
+import {
+  CurrentDeviceIdentity,
+  getCurrentDeviceIdentity,
+} from '../utils/deviceIdentity';
 
 interface ToastNotification {
   id: number;
@@ -139,6 +146,8 @@ interface PosContextValue {
     note?: string;
   }) => Promise<KhataTransaction>;
   saveProduct: (input: Omit<SaveProductInput, 'scope'>) => Promise<Product>;
+  deleteProduct: (productId: string) => Promise<void>;
+  createCategory: (name: string) => Promise<Category>;
   completeOrder: (payments: CreateOrderInput['payments']) => Promise<Order>;
   voidOrder: (orderId: string, reason: string) => Promise<Order>;
   updateOutletConfig: (
@@ -168,17 +177,25 @@ interface PosContextValue {
   createSalesEnquiry: (
     input: Omit<CreateSalesEnquiryInput, 'scope'>
   ) => Promise<SalesEnquiry>;
-  // Terminal Mode & 6-Digit Key / Cashier PIN Lock State
+  // Owner Mobile Login Session (Admin Portal only — separate from /{shopid}/pos)
+  ownerSession: OwnerSession | null;
+  signInOwner: (phone: string, otpCode: string) => Promise<OwnerSession>;
+  signOutOwner: () => void;
+
+  // Terminal Mode, Single-Device Whitelist & 6-Digit Key / Cashier PIN Lock State
   appMode: AppMode;
   terminalAuthStatus: TerminalAuthStatus;
   terminalRouteParams: { outletSlug: string } | null;
   terminalResolution: TerminalResolution | null;
   unlockedStaff: SafeTerminalStaff | null;
+  currentDeviceIdentity: CurrentDeviceIdentity;
+  refreshTerminalGate: () => Promise<void>;
+  requestCurrentDeviceWhitelist: (label: string) => Promise<void>;
   verifyTerminalKey: (accessKey: string) => Promise<void>;
   unlockTerminalWithPin: (pin: string, userId?: string) => Promise<void>;
   lockTerminal: (requireKeyAgain?: boolean) => void;
 
-  // Owner-only Shop Terminals & Staff Admin Operations
+  // Owner-only Shop Terminals, Device Whitelist & Staff Admin Operations
   buildShopTerminalUrl: (
     tenantSlug: string,
     outletSlug: string
@@ -189,6 +206,15 @@ interface PosContextValue {
     input: Omit<SaveOutletTerminalInput, 'scope'>
   ) => Promise<OutletTerminal>;
   rotateTerminalToken: (outletId: string) => Promise<OutletTerminal>;
+  approveWhitelistedDevice: (
+    outletId: string,
+    input: Omit<ApproveWhitelistedDeviceInput, 'scope'>
+  ) => Promise<OutletTerminal>;
+  revokeWhitelistedDevice: (outletId: string) => Promise<OutletTerminal>;
+  dismissDeviceRequest: (
+    outletId: string,
+    deviceId: string
+  ) => Promise<OutletTerminal>;
   saveStaffMember: (
     outletId: string,
     input: Omit<SaveStaffMemberInput, 'scope'>
@@ -203,7 +229,7 @@ interface PosContextValue {
 
 const PosContext = createContext<PosContextValue | undefined>(undefined);
 
-const TERMINAL_ALLOWED_VIEWS: TerminalModule[] = ['pos', 'orders', 'items'];
+const TERMINAL_ALLOWED_VIEWS: TerminalModule[] = ['pos'];
 
 function parseTerminalRoute(): { outletSlug: string } | null {
   if (typeof window === 'undefined') return null;
@@ -252,22 +278,42 @@ function resolveInitialTenantSlug(): string {
 
 const DEFAULT_SCOPE: TenantContextScope = {
   tenant_id: 'tenant_hanifabhai',
-  outlet_id: 'outlet_hb_meat',
+  outlet_id: 'outlet_hb_fruit',
 };
+
+const OWNER_SESSION_KEY = 'mybiz_owner_session_v1';
+const DEMO_OWNER_OTP = '4649';
+
+function readStoredOwnerSession(): OwnerSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(OWNER_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as OwnerSession;
+    if (parsed?.tenant_id && parsed?.owner_phone && parsed?.owner_name) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialTerminalRoute = useMemo(() => parseTerminalRoute(), []);
   const appMode: AppMode = initialTerminalRoute ? 'pos_terminal' : 'owner_portal';
 
+  const [ownerSession, setOwnerSession] = useState<OwnerSession | null>(() =>
+    readStoredOwnerSession()
+  );
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [outlets, setOutlets] = useState<Outlet[]>([]);
   const [scope, setScope] = useState<TenantContextScope>(DEFAULT_SCOPE);
   const [isSubdomainLocked, setIsSubdomainLocked] = useState<boolean>(true);
   const [initialSlugResolved, setInitialSlugResolved] = useState<boolean>(false);
+  const currentDeviceIdentity = useMemo(() => getCurrentDeviceIdentity(), []);
   const [snapshot, setSnapshot] = useState<OutletSnapshot | null>(null);
-  const [activeViewState, setActiveViewState] = useState<AppView>(
-    appMode === 'pos_terminal' ? 'pos' : 'dashboard'
-  );
+  const [activeViewState, setActiveViewState] = useState<AppView>('pos');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isMutating, setIsMutating] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -445,7 +491,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setTerminalResolution({ status: 'invalid_link' });
         return;
       }
-      const res = await posRepository.resolvePosTerminal(initialTerminalRoute.outletSlug);
+      const res = await posRepository.resolvePosTerminal(
+        initialTerminalRoute.outletSlug,
+        currentDeviceIdentity.device_id
+      );
       setTerminalResolution(res);
       setTerminalAuthStatus(res.status);
       if (res.tenant && res.outlet) {
@@ -460,7 +509,31 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       setIsLoading(false);
     }
-  }, [initialTerminalRoute]);
+  }, [currentDeviceIdentity.device_id, initialTerminalRoute]);
+
+  const requestCurrentDeviceWhitelist = useCallback(
+    async (label: string) => {
+      if (!initialTerminalRoute || !posRepository.requestDeviceWhitelist) {
+        throw new Error('Device whitelist request is unavailable.');
+      }
+      const res = await posRepository.requestDeviceWhitelist({
+        outlet_slug: initialTerminalRoute.outletSlug,
+        device_id: currentDeviceIdentity.device_id,
+        label: label.trim() || currentDeviceIdentity.default_label,
+        browser_summary: currentDeviceIdentity.browser_summary,
+      });
+      setTerminalResolution(res);
+      setTerminalAuthStatus(res.status);
+      showToast('info', 'Whitelist request sent to the Admin Portal for approval.');
+    },
+    [
+      currentDeviceIdentity.browser_summary,
+      currentDeviceIdentity.default_label,
+      currentDeviceIdentity.device_id,
+      initialTerminalRoute,
+      showToast,
+    ]
+  );
 
   useEffect(() => {
     if (appMode === 'pos_terminal') {
@@ -489,7 +562,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const cleanKey = accessKey.trim();
       const res = await posRepository.verifyTerminalAccessKey(
         initialTerminalRoute.outletSlug,
-        cleanKey
+        cleanKey,
+        currentDeviceIdentity.device_id
       );
       setVerifiedAccessKey(cleanKey);
       setTerminalResolution(res);
@@ -499,7 +573,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           res.staff?.find((member) => member.role === 'cashier') ?? res.staff?.[0];
         if (!defaultStaff || !res.tenant || !res.outlet) {
           throw new Error(
-            'No active staff member is configured for this terminal. Enable Cashier PIN or add staff in the Owner Portal.'
+            'No active staff member is configured for this terminal. Enable Cashier PIN or add staff in the Admin Portal.'
           );
         }
         const targetScope: TenantContextScope = {
@@ -524,7 +598,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTerminalAuthStatus('pin_locked');
       showToast('success', '6-digit shop key verified. Enter 4-digit cashier PIN.');
     },
-    [initialTerminalRoute, showToast]
+    [currentDeviceIdentity.device_id, initialTerminalRoute, showToast]
   );
 
   const unlockTerminalWithPin = useCallback(
@@ -537,6 +611,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         access_token: verifiedAccessKey,
         pin,
         user_id: userId,
+        device_id: currentDeviceIdentity.device_id,
       });
 
       const targetScope: TenantContextScope = {
@@ -557,7 +632,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsLoading(false);
       }
     },
-    [initialTerminalRoute, showToast, verifiedAccessKey]
+    [currentDeviceIdentity.device_id, initialTerminalRoute, showToast, verifiedAccessKey]
   );
 
   const lockTerminal = useCallback(
@@ -624,6 +699,82 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPendingSwitch(null);
   }, []);
 
+  const signInOwner = useCallback(
+    async (rawPhone: string, rawOtp: string): Promise<OwnerSession> => {
+      const cleanedPhone = rawPhone.replace(/\D/g, '').slice(-10);
+      const cleanedOtp = rawOtp.replace(/\D/g, '').trim();
+
+      if (cleanedPhone.length !== 10) {
+        throw new Error('Please enter a valid 10-digit mobile number.');
+      }
+
+      const directory = await posRepository.listTenantsAndOutlets();
+      const matchedTenant = directory.tenants.find(
+        (t) => (t.owner_phone ?? '').replace(/\D/g, '').slice(-10) === cleanedPhone
+      );
+
+      if (!matchedTenant) {
+        throw new Error(
+          'This mobile number is not registered as an owner. Try Subaer’s number: 9840944649.'
+        );
+      }
+
+      if (cleanedOtp !== DEMO_OWNER_OTP) {
+        throw new Error('Wrong 4-digit code. Please enter 4649.');
+      }
+
+      const session: OwnerSession = {
+        tenant_id: matchedTenant.tenant_id,
+        owner_name: matchedTenant.owner_name || 'Subaer',
+        owner_phone: cleanedPhone,
+        signed_in_at: new Date().toISOString(),
+      };
+
+      try {
+        window.localStorage.setItem(OWNER_SESSION_KEY, JSON.stringify(session));
+      } catch {
+        // Ignore storage errors
+      }
+
+      setOwnerSession(session);
+      setIsSubdomainLocked(true);
+      setActiveViewState('pos');
+
+      const preferredOutlet =
+        directory.outlets.find(
+          (o) =>
+            o.tenant_id === matchedTenant.tenant_id &&
+            o.outlet_id === 'outlet_hb_fruit'
+        ) ??
+        directory.outlets.find((o) => o.tenant_id === matchedTenant.tenant_id);
+
+      if (preferredOutlet) {
+        setScope({
+          tenant_id: matchedTenant.tenant_id,
+          outlet_id: preferredOutlet.outlet_id,
+        });
+      }
+
+      showToast('success', `Welcome back, ${session.owner_name}`);
+      return session;
+    },
+    [showToast]
+  );
+
+  const signOutOwner = useCallback(() => {
+    try {
+      window.localStorage.removeItem(OWNER_SESSION_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    setOwnerSession(null);
+    setCartLines([]);
+    setSelectedCustomer(null);
+    setBillDiscountValue(0);
+    setActiveViewState('pos');
+    showToast('info', 'Signed out');
+  }, [showToast]);
+
   const activeUser = useMemo<User | null>(() => {
     if (appMode === 'pos_terminal') {
       if (!unlockedStaff) return null;
@@ -637,9 +788,26 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         is_active: unlockedStaff.is_active,
       };
     }
-    if (!snapshot || snapshot.users.length === 0) return null;
+    if (!snapshot) return null;
+    if (ownerSession && snapshot.tenant.tenant_id === ownerSession.tenant_id) {
+      const matchingOwner = snapshot.users.find(
+        (u) => u.role === 'owner' && u.name.toLowerCase() === ownerSession.owner_name.toLowerCase()
+      );
+      if (matchingOwner) return matchingOwner;
+      return {
+        user_id: 'usr_owner_session',
+        tenant_id: ownerSession.tenant_id,
+        outlet_id: snapshot.outlet.outlet_id,
+        name: ownerSession.owner_name,
+        role: 'owner',
+        phone: ownerSession.owner_phone,
+        terminal_pin: '',
+        is_active: true,
+      };
+    }
+    if (snapshot.users.length === 0) return null;
     return snapshot.users[0];
-  }, [appMode, snapshot, unlockedStaff]);
+  }, [appMode, ownerSession, snapshot, unlockedStaff]);
 
   const addToCart = useCallback(
     (product: Product, qty?: number) => {
@@ -798,7 +966,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       for (const item of order.items) {
         const product = productMap.get(item.product_id);
-        if (!product || !product.is_active || product.stock_qty <= 0) {
+        if (!product || !product.is_active) {
           skippedCount += 1;
           continue;
         }
@@ -917,8 +1085,44 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           scope,
         });
         await loadSnapshot(scope);
-        showToast('success', `Saved item: ${saved.name}`);
+        showToast('success', `Saved ${saved.name} — ₹${saved.price_inr}/${saved.unit}`);
         return saved;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [loadSnapshot, scope, showToast]
+  );
+
+  const deleteProduct = useCallback(
+    async (productId: string) => {
+      if (!posRepository.deleteProduct) {
+        throw new Error('Deleting items is not supported by the active backend.');
+      }
+      setIsMutating(true);
+      try {
+        await posRepository.deleteProduct(scope, productId);
+        removeFromCart(productId);
+        await loadSnapshot(scope);
+        showToast('info', 'Item removed');
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [loadSnapshot, removeFromCart, scope, showToast]
+  );
+
+  const createCategory = useCallback(
+    async (name: string) => {
+      if (!posRepository.createCategory) {
+        throw new Error('Creating groups is not supported by the active backend.');
+      }
+      setIsMutating(true);
+      try {
+        const created = await posRepository.createCategory({ scope, name });
+        await loadSnapshot(scope);
+        showToast('success', `Added group: ${created.name}`);
+        return created;
       } finally {
         setIsMutating(false);
       }
@@ -1003,7 +1207,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const voided = await posRepository.voidOrder(scope, orderId, reason);
         await loadSnapshot(scope);
-        showToast('info', `Order ${voided.order_number} voided and stock restored`);
+        showToast('info', `Bill ${voided.order_number} cancelled`);
         return voided;
       } finally {
         setIsMutating(false);
@@ -1234,7 +1438,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const textLower = `${enquiry.message} ${enquiry.requested_items_summary ?? ''}`.toLowerCase();
       const matchedProducts = snapshot.products.filter((p) => {
-        if (!p.is_active || p.stock_qty <= 0) return false;
+        if (!p.is_active) return false;
         const keywords = p.name
           .toLowerCase()
           .split(/[^a-z0-9]+/)
@@ -1354,13 +1558,100 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [appMode, loadSnapshot, scope, showToast]
   );
 
+  const approveWhitelistedDevice = useCallback(
+    async (
+      outletId: string,
+      input: Omit<ApproveWhitelistedDeviceInput, 'scope'>
+    ) => {
+      if (appMode === 'pos_terminal') {
+        throw new Error('Device whitelisting is restricted to the Admin Portal.');
+      }
+      if (!posRepository.approveWhitelistedDevice) {
+        throw new Error('Device whitelisting is not supported by the active repository.');
+      }
+      setIsMutating(true);
+      try {
+        const updated = await posRepository.approveWhitelistedDevice({
+          ...input,
+          scope: { tenant_id: scope.tenant_id, outlet_id: outletId },
+        });
+        if (outletId === scope.outlet_id) {
+          await loadSnapshot(scope);
+        }
+        showToast(
+          'success',
+          `${updated.whitelisted_device?.label ?? 'Computer'} is now the only whitelisted POS device.`
+        );
+        return updated;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [appMode, loadSnapshot, scope, showToast]
+  );
+
+  const revokeWhitelistedDevice = useCallback(
+    async (outletId: string) => {
+      if (appMode === 'pos_terminal') {
+        throw new Error('Only the store admin can revoke whitelisted devices.');
+      }
+      if (!posRepository.revokeWhitelistedDevice) {
+        throw new Error('Device revocation is not supported by the active repository.');
+      }
+      setIsMutating(true);
+      try {
+        const updated = await posRepository.revokeWhitelistedDevice({
+          tenant_id: scope.tenant_id,
+          outlet_id: outletId,
+        });
+        if (outletId === scope.outlet_id) {
+          await loadSnapshot(scope);
+        }
+        showToast(
+          'info',
+          'Whitelisted computer revoked. This POS link is locked until a device is approved.'
+        );
+        return updated;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [appMode, loadSnapshot, scope, showToast]
+  );
+
+  const dismissDeviceRequest = useCallback(
+    async (outletId: string, deviceId: string) => {
+      if (appMode === 'pos_terminal') {
+        throw new Error('Device requests can only be managed from the Admin Portal.');
+      }
+      if (!posRepository.dismissDeviceRequest) {
+        throw new Error('Device request management is not supported.');
+      }
+      setIsMutating(true);
+      try {
+        const updated = await posRepository.dismissDeviceRequest(
+          { tenant_id: scope.tenant_id, outlet_id: outletId },
+          deviceId
+        );
+        if (outletId === scope.outlet_id) {
+          await loadSnapshot(scope);
+        }
+        showToast('info', 'Dismissed device whitelist request.');
+        return updated;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [appMode, loadSnapshot, scope, showToast]
+  );
+
   const saveStaffMember = useCallback(
     async (
       outletId: string,
       input: Omit<SaveStaffMemberInput, 'scope'>
     ) => {
       if (appMode === 'pos_terminal') {
-        throw new Error('Staff PIN management is restricted to the Owner Admin Portal.');
+        throw new Error('Staff PIN management is restricted to the Admin Portal.');
       }
       if (!posRepository.saveStaffMember) {
         throw new Error('Staff PIN management is not supported by the active repository.');
@@ -1437,6 +1728,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     upsertCustomer,
     recordKhataTransaction,
     saveProduct,
+    deleteProduct,
+    createCategory,
     completeOrder,
     voidOrder,
     updateOutletConfig,
@@ -1450,10 +1743,16 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateSalesEnquiry,
     loadEnquiryIntoPos,
     appMode,
+    ownerSession,
+    signInOwner,
+    signOutOwner,
     terminalAuthStatus,
     terminalRouteParams: initialTerminalRoute,
     terminalResolution,
     unlockedStaff,
+    currentDeviceIdentity,
+    refreshTerminalGate: resolveTerminalGate,
+    requestCurrentDeviceWhitelist,
     verifyTerminalKey,
     unlockTerminalWithPin,
     lockTerminal,
@@ -1461,6 +1760,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     listTenantTerminals,
     saveOutletTerminal,
     rotateTerminalToken,
+    approveWhitelistedDevice,
+    revokeWhitelistedDevice,
+    dismissDeviceRequest,
     saveStaffMember,
     resetDemoData,
   };

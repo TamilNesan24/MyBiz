@@ -1,6 +1,7 @@
 import { createSeedDatabase, PosDatabaseState } from '../data/seedData';
 import {
   BotRule,
+  Category,
   Customer,
   KhataTransaction,
   OfferBroadcast,
@@ -21,15 +22,19 @@ import {
   TenantContextScope,
   TerminalResolution,
   User,
+  WhitelistedDevice,
 } from '../types/pos';
-import { convertToBaseStockQty, roundPaise, roundWeight } from '../utils/currency';
+import { roundPaise, roundWeight } from '../utils/currency';
 import {
+  ApproveWhitelistedDeviceInput,
   CreateOrderInput,
   CreateSalesEnquiryInput,
   LogStockEntryInput,
   PosRepository,
   RecordKhataInput,
+  RequestDeviceWhitelistInput,
   SaveBotRuleInput,
+  SaveCategoryInput,
   SaveOutletTerminalInput,
   SaveProductInput,
   SaveReconciliationInput,
@@ -88,7 +93,7 @@ export class LocalStoragePosRepository implements PosRepository {
       const parsed = JSON.parse(raw) as PosDatabaseState;
       if (
         !parsed ||
-        ![4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].includes(parsed.version) ||
+        ![4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].includes(parsed.version) ||
         !Array.isArray(parsed.tenants) ||
         !Array.isArray(parsed.outlets) ||
         !Array.isArray(parsed.khata_transactions)
@@ -161,7 +166,7 @@ export class LocalStoragePosRepository implements PosRepository {
         parsed.version = 12;
         this.writeDb(parsed);
       }
-      if (parsed.version < 14) {
+      if (parsed.version < 16) {
         const seed = createSeedDatabase();
         const seedImageById = new Map(
           seed.products
@@ -172,7 +177,79 @@ export class LocalStoragePosRepository implements PosRepository {
           ...p,
           image_url: p.image_url ?? seedImageById.get(p.product_id),
         }));
-        parsed.version = 14;
+        parsed.outlets = [...parsed.outlets].sort((a, b) => {
+          if (a.outlet_id === 'outlet_hb_fruit') return -1;
+          if (b.outlet_id === 'outlet_hb_fruit') return 1;
+          return 0;
+        });
+        parsed.outlets = parsed.outlets.map((o) => {
+          if (o.outlet_id === 'outlet_hb_fruit') {
+            return {
+              ...o,
+              code: 'HB-FV-01',
+              settings: { ...o.settings, enable_wastage_log: false },
+              ui_config: {
+                ...o.ui_config,
+                primaryColor: '#15803D',
+                accentColor: '#16A34A',
+                brandBadgeText: 'Hanifa Fresh',
+              },
+            };
+          }
+          if (o.outlet_id === 'outlet_hb_meat') {
+            return {
+              ...o,
+              code: 'HB-MT-02',
+              settings: { ...o.settings, enable_wastage_log: false },
+            };
+          }
+          return o;
+        });
+        parsed.outlet_terminals = (parsed.outlet_terminals ?? seed.outlet_terminals)
+          .map((t) => ({
+            ...t,
+            device_whitelist_enabled: t.device_whitelist_enabled ?? true,
+            whitelisted_device: t.whitelisted_device ?? null,
+            pending_device_requests: Array.isArray(t.pending_device_requests)
+              ? t.pending_device_requests
+              : [],
+            allowed_modules: ['pos' as const],
+          }))
+          .sort((a, b) => {
+            if (a.outlet_id === 'outlet_hb_fruit') return -1;
+            if (b.outlet_id === 'outlet_hb_fruit') return 1;
+            return 0;
+          });
+        parsed.version = 16;
+        this.writeDb(parsed);
+      }
+      if (parsed.version < 17) {
+        parsed.tenants = parsed.tenants.map((t) =>
+          t.tenant_id === 'tenant_hanifabhai'
+            ? { ...t, owner_name: 'Subaer', owner_phone: '9840944649' }
+            : t
+        );
+        parsed.users = parsed.users.map((u) =>
+          u.user_id === 'usr_hb_meat_01'
+            ? { ...u, name: 'Subaer', role: 'owner', phone: '9840944649' }
+            : u
+        );
+        const hasFruitOwner = parsed.users.some(
+          (u) => u.outlet_id === 'outlet_hb_fruit' && u.role === 'owner'
+        );
+        if (!hasFruitOwner) {
+          parsed.users.unshift({
+            user_id: 'usr_hb_fruit_00',
+            tenant_id: 'tenant_hanifabhai',
+            outlet_id: 'outlet_hb_fruit',
+            name: 'Subaer',
+            role: 'owner',
+            phone: '9840944649',
+            terminal_pin: '4649',
+            is_active: true,
+          });
+        }
+        parsed.version = 17;
         this.writeDb(parsed);
       }
       return parsed;
@@ -372,14 +449,21 @@ export class LocalStoragePosRepository implements PosRepository {
       const updated: Product = {
         ...db.products[idx],
         category_id: input.category_id,
-        sku: input.sku.trim().toUpperCase(),
+        sku: input.sku?.trim().toUpperCase() || db.products[idx].sku,
         name: input.name.trim(),
         unit: input.unit,
         price_inr: Math.max(0, roundPaise(input.price_inr)),
-        gst_rate: input.gst_rate,
-        stock_qty: Math.max(0, roundWeight(input.stock_qty)),
-        low_stock_threshold: Math.max(0, roundWeight(input.low_stock_threshold)),
+        gst_rate: input.gst_rate ?? db.products[idx].gst_rate ?? 0,
+        stock_qty: Math.max(0, roundWeight(input.stock_qty ?? db.products[idx].stock_qty ?? 0)),
+        low_stock_threshold: Math.max(
+          0,
+          roundWeight(input.low_stock_threshold ?? db.products[idx].low_stock_threshold ?? 0)
+        ),
         prep_note: input.prep_note?.trim() || undefined,
+        image_url:
+          input.image_url !== undefined
+            ? input.image_url.trim() || undefined
+            : db.products[idx].image_url,
         is_active: input.is_active,
       };
       db.products[idx] = updated;
@@ -387,23 +471,74 @@ export class LocalStoragePosRepository implements PosRepository {
       return updated;
     }
 
+    const cleanCode = input.name
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '')
+      .slice(0, 4) || 'ITEM';
+    const autoSku =
+      input.sku?.trim().toUpperCase() ||
+      `${cleanCode}-${String(db.products.length + 1).padStart(2, '0')}`;
+
     const created: Product = {
       product_id: generateId('prd'),
       tenant_id: input.scope.tenant_id,
       outlet_id: input.scope.outlet_id,
       category_id: input.category_id,
-      sku: input.sku.trim().toUpperCase(),
+      sku: autoSku,
       name: input.name.trim(),
       unit: input.unit,
       price_inr: Math.max(0, roundPaise(input.price_inr)),
-      gst_rate: input.gst_rate,
-      stock_qty: Math.max(0, roundWeight(input.stock_qty)),
-      low_stock_threshold: Math.max(0, roundWeight(input.low_stock_threshold)),
+      gst_rate: input.gst_rate ?? 0,
+      stock_qty: Math.max(0, roundWeight(input.stock_qty ?? 0)),
+      low_stock_threshold: Math.max(0, roundWeight(input.low_stock_threshold ?? 0)),
       wastage_qty_today: 0,
       prep_note: input.prep_note?.trim() || undefined,
+      image_url: input.image_url?.trim() || undefined,
       is_active: input.is_active,
     };
     db.products.unshift(created);
+    this.writeDb(db);
+    return created;
+  }
+
+  async deleteProduct(scope: TenantContextScope, productId: string): Promise<void> {
+    await delay(30);
+    const db = this.readDb();
+    const idx = db.products.findIndex((p) => p.product_id === productId);
+    if (idx < 0) return;
+    assertScopeMatch(db.products[idx], scope, 'Product');
+    db.products.splice(idx, 1);
+    this.writeDb(db);
+  }
+
+  async createCategory(input: SaveCategoryInput): Promise<Category> {
+    await delay(25);
+    const db = this.readDb();
+    const cleanName = input.name.trim();
+    if (!cleanName) {
+      throw new Error('Enter a group name.');
+    }
+    const existing = db.categories.find(
+      (c) =>
+        c.tenant_id === input.scope.tenant_id &&
+        c.outlet_id === input.scope.outlet_id &&
+        c.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (existing) {
+      return existing;
+    }
+    const scopedCats = db.categories.filter(
+      (c) => c.tenant_id === input.scope.tenant_id && c.outlet_id === input.scope.outlet_id
+    );
+    const created: Category = {
+      category_id: generateId('cat'),
+      tenant_id: input.scope.tenant_id,
+      outlet_id: input.scope.outlet_id,
+      name: cleanName,
+      sort_order: scopedCats.length + 1,
+    };
+    db.categories.push(created);
     this.writeDb(db);
     return created;
   }
@@ -433,8 +568,7 @@ export class LocalStoragePosRepository implements PosRepository {
       const product = db.products.find((p) => p.product_id === item.product_id);
       if (product) {
         assertScopeMatch(product, input.scope, 'Product');
-        const stockDeduction = convertToBaseStockQty(item.qty, item.unit, product.unit);
-        product.stock_qty = Math.max(0, roundWeight(product.stock_qty - stockDeduction));
+        // Inventory is handled manually by the shop owner, so billing never decrements or blocks on stock.
       }
       return {
         ...item,
@@ -505,16 +639,8 @@ export class LocalStoragePosRepository implements PosRepository {
     }
 
     order.status = 'voided';
-    order.void_reason = reason.trim() || 'Cashier voided transaction';
+    order.void_reason = reason.trim() || 'Cancelled bill';
     order.voided_at = new Date().toISOString();
-
-    for (const item of order.items) {
-      const product = db.products.find((p) => p.product_id === item.product_id);
-      if (product && product.tenant_id === scope.tenant_id && product.outlet_id === scope.outlet_id) {
-        const restoreQty = convertToBaseStockQty(item.qty, item.unit, product.unit);
-        product.stock_qty = roundWeight(product.stock_qty + restoreQty);
-      }
-    }
 
     this.writeDb(db);
     return order;
@@ -856,9 +982,7 @@ export class LocalStoragePosRepository implements PosRepository {
       (t) =>
         t.tenant_id === input.scope.tenant_id && t.outlet_id === input.scope.outlet_id
     );
-    const allowedModules = input.allowed_modules.includes('pos')
-      ? input.allowed_modules
-      : (['pos', ...input.allowed_modules] as OutletTerminal['allowed_modules']);
+    const allowedModules: OutletTerminal['allowed_modules'] = ['pos'];
 
     if (idx >= 0) {
       const updated: OutletTerminal = {
@@ -866,6 +990,7 @@ export class LocalStoragePosRepository implements PosRepository {
         terminal_label: input.terminal_label.trim() || db.outlet_terminals[idx].terminal_label,
         is_enabled: input.is_enabled,
         require_pin: input.require_pin,
+        device_whitelist_enabled: input.device_whitelist_enabled,
         allowed_modules: allowedModules,
       };
       db.outlet_terminals[idx] = updated;
@@ -883,6 +1008,9 @@ export class LocalStoragePosRepository implements PosRepository {
       access_token: generateTerminalToken(),
       is_enabled: input.is_enabled,
       require_pin: input.require_pin,
+      device_whitelist_enabled: input.device_whitelist_enabled,
+      whitelisted_device: null,
+      pending_device_requests: [],
       allowed_modules: allowedModules,
       last_rotated_at: new Date().toISOString(),
       created_at: new Date().toISOString(),
@@ -956,7 +1084,93 @@ export class LocalStoragePosRepository implements PosRepository {
     return created;
   }
 
-  async resolvePosTerminal(outletSlug: string): Promise<TerminalResolution> {
+  async approveWhitelistedDevice(
+    input: ApproveWhitelistedDeviceInput
+  ): Promise<OutletTerminal> {
+    await delay(30);
+    const cleanDeviceId = input.device_id.trim().toUpperCase();
+    if (!/^MBZ-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(cleanDeviceId)) {
+      throw new Error('Device ID must follow the format MBZ-XXXX-XXXX-XXXX.');
+    }
+    const db = this.readDb();
+    const idx = db.outlet_terminals.findIndex(
+      (t) => t.tenant_id === input.scope.tenant_id && t.outlet_id === input.scope.outlet_id
+    );
+    if (idx < 0) {
+      throw new Error('Terminal endpoint not found for this shop.');
+    }
+    const now = new Date().toISOString();
+    const current = db.outlet_terminals[idx];
+    const approvedDevice: WhitelistedDevice = {
+      device_id: cleanDeviceId,
+      label: input.label.trim() || 'Shop Counter Computer',
+      browser_summary: input.browser_summary.trim() || 'Authorized Workstation',
+      status: 'approved',
+      registered_at: now,
+      approved_at: now,
+      last_seen_at: now,
+    };
+    // Strictly replace any prior device so only ONE computer can ever operate this POS.
+    const updated: OutletTerminal = {
+      ...current,
+      device_whitelist_enabled: true,
+      whitelisted_device: approvedDevice,
+      pending_device_requests: (current.pending_device_requests ?? []).filter(
+        (d) => d.device_id.toUpperCase() !== cleanDeviceId
+      ),
+    };
+    db.outlet_terminals[idx] = updated;
+    this.writeDb(db);
+    return updated;
+  }
+
+  async revokeWhitelistedDevice(scope: TenantContextScope): Promise<OutletTerminal> {
+    await delay(25);
+    const db = this.readDb();
+    const idx = db.outlet_terminals.findIndex(
+      (t) => t.tenant_id === scope.tenant_id && t.outlet_id === scope.outlet_id
+    );
+    if (idx < 0) {
+      throw new Error('Terminal endpoint not found for this shop.');
+    }
+    const updated: OutletTerminal = {
+      ...db.outlet_terminals[idx],
+      whitelisted_device: null,
+    };
+    db.outlet_terminals[idx] = updated;
+    this.writeDb(db);
+    return updated;
+  }
+
+  async dismissDeviceRequest(
+    scope: TenantContextScope,
+    deviceId: string
+  ): Promise<OutletTerminal> {
+    await delay(20);
+    const db = this.readDb();
+    const idx = db.outlet_terminals.findIndex(
+      (t) => t.tenant_id === scope.tenant_id && t.outlet_id === scope.outlet_id
+    );
+    if (idx < 0) {
+      throw new Error('Terminal endpoint not found for this shop.');
+    }
+    const cleanId = deviceId.trim().toUpperCase();
+    const current = db.outlet_terminals[idx];
+    const updated: OutletTerminal = {
+      ...current,
+      pending_device_requests: (current.pending_device_requests ?? []).filter(
+        (d) => d.device_id.toUpperCase() !== cleanId
+      ),
+    };
+    db.outlet_terminals[idx] = updated;
+    this.writeDb(db);
+    return updated;
+  }
+
+  async resolvePosTerminal(
+    outletSlug: string,
+    deviceId?: string
+  ): Promise<TerminalResolution> {
     await delay(25);
     const cleanSlug = outletSlug.trim().toLowerCase();
     if (!cleanSlug) {
@@ -964,14 +1178,15 @@ export class LocalStoragePosRepository implements PosRepository {
     }
 
     const db = this.readDb();
-    const terminal = db.outlet_terminals.find(
+    const termIdx = db.outlet_terminals.findIndex(
       (t) => t.outlet_slug.toLowerCase() === cleanSlug
     );
 
-    if (!terminal) {
+    if (termIdx < 0) {
       return { status: 'invalid_link' };
     }
 
+    const terminal = db.outlet_terminals[termIdx];
     const tenant = db.tenants.find((t) => t.tenant_id === terminal.tenant_id);
     const outlet = db.outlets.find(
       (o) => o.tenant_id === terminal.tenant_id && o.outlet_id === terminal.outlet_id
@@ -992,17 +1207,101 @@ export class LocalStoragePosRepository implements PosRepository {
       };
     }
 
+    const cleanDeviceId = deviceId?.trim().toUpperCase();
+    if (terminal.device_whitelist_enabled) {
+      const bound = terminal.whitelisted_device;
+      const isApprovedMatch =
+        bound &&
+        bound.status === 'approved' &&
+        Boolean(cleanDeviceId) &&
+        bound.device_id.toUpperCase() === cleanDeviceId;
+
+      if (!isApprovedMatch) {
+        const isPending = Boolean(
+          cleanDeviceId &&
+            (terminal.pending_device_requests ?? []).some(
+              (req) => req.device_id.toUpperCase() === cleanDeviceId
+            )
+        );
+        return {
+          status: 'device_blocked',
+          device_block_reason: isPending
+            ? 'pending_approval'
+            : bound
+              ? 'different_device_bound'
+              : 'no_device_approved',
+          current_device_id: cleanDeviceId,
+          bound_device_label: bound?.label,
+          tenant,
+          outlet,
+          terminal: safeTerminal,
+        };
+      }
+
+      db.outlet_terminals[termIdx] = {
+        ...terminal,
+        whitelisted_device: {
+          ...bound,
+          last_seen_at: new Date().toISOString(),
+        },
+      };
+      this.writeDb(db);
+    }
+
     return {
       status: 'key_required',
       tenant,
       outlet,
       terminal: safeTerminal,
+      current_device_id: cleanDeviceId,
     };
+  }
+
+  async requestDeviceWhitelist(
+    input: RequestDeviceWhitelistInput
+  ): Promise<TerminalResolution> {
+    await delay(30);
+    const cleanSlug = input.outlet_slug.trim().toLowerCase();
+    const cleanDeviceId = input.device_id.trim().toUpperCase();
+    if (!/^MBZ-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(cleanDeviceId)) {
+      throw new Error('Invalid device identifier.');
+    }
+
+    const db = this.readDb();
+    const termIdx = db.outlet_terminals.findIndex(
+      (t) => t.outlet_slug.toLowerCase() === cleanSlug
+    );
+    if (termIdx < 0) {
+      throw new Error('Shop POS endpoint not found.');
+    }
+
+    const terminal = db.outlet_terminals[termIdx];
+    const now = new Date().toISOString();
+    const existingPending = terminal.pending_device_requests ?? [];
+    const nextPending: WhitelistedDevice[] = [
+      {
+        device_id: cleanDeviceId,
+        label: input.label.trim() || 'Shop Counter PC',
+        browser_summary: input.browser_summary.trim() || 'Browser Workstation',
+        status: 'pending',
+        registered_at: now,
+        last_seen_at: now,
+      },
+      ...existingPending.filter((d) => d.device_id.toUpperCase() !== cleanDeviceId),
+    ];
+
+    db.outlet_terminals[termIdx] = {
+      ...terminal,
+      pending_device_requests: nextPending,
+    };
+    this.writeDb(db);
+    return this.resolvePosTerminal(cleanSlug, cleanDeviceId);
   }
 
   async verifyTerminalAccessKey(
     outletSlug: string,
-    accessKey: string
+    accessKey: string,
+    deviceId?: string
   ): Promise<TerminalResolution> {
     await delay(35);
     const cleanSlug = outletSlug.trim().toLowerCase();
@@ -1024,6 +1323,18 @@ export class LocalStoragePosRepository implements PosRepository {
     const terminal = db.outlet_terminals[termIdx];
     if (!terminal.is_enabled) {
       throw new Error('This shop POS terminal is currently paused by the owner.');
+    }
+
+    if (terminal.device_whitelist_enabled) {
+      const bound = terminal.whitelisted_device;
+      if (
+        !bound ||
+        bound.status !== 'approved' ||
+        !deviceId ||
+        bound.device_id.toUpperCase() !== deviceId.trim().toUpperCase()
+      ) {
+        throw new Error('This computer is not whitelisted for this POS terminal.');
+      }
     }
 
     const tenant = db.tenants.find((t) => t.tenant_id === terminal.tenant_id);
@@ -1092,6 +1403,18 @@ export class LocalStoragePosRepository implements PosRepository {
       throw new Error('This shop POS terminal is currently paused by the owner.');
     }
 
+    if (terminal.device_whitelist_enabled) {
+      const bound = terminal.whitelisted_device;
+      if (
+        !bound ||
+        bound.status !== 'approved' ||
+        !input.device_id ||
+        bound.device_id.toUpperCase() !== input.device_id.trim().toUpperCase()
+      ) {
+        throw new Error('This computer is not whitelisted for this POS terminal.');
+      }
+    }
+
     const matchedUser = db.users.find(
       (u) =>
         u.tenant_id === terminal.tenant_id &&
@@ -1109,6 +1432,12 @@ export class LocalStoragePosRepository implements PosRepository {
       ...terminal,
       last_used_at: new Date().toISOString(),
       last_cashier_name: matchedUser.name,
+      whitelisted_device: terminal.whitelisted_device
+        ? {
+            ...terminal.whitelisted_device,
+            last_seen_at: new Date().toISOString(),
+          }
+        : null,
     };
     this.writeDb(db);
 

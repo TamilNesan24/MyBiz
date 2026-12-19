@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from 'react';
-import { Delete, IndianRupee, Scale, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Delete, IndianRupee, RefreshCw, Scale, X } from 'lucide-react';
+import { useScale } from '../../../context/ScaleContext';
 import { Product, UnitType } from '../../../types/pos';
 import {
   formatInr,
-  formatQty,
   getUnitPriceMultiplier,
   roundPaise,
   roundWeight,
@@ -15,6 +15,7 @@ interface QuickWeightPadModalProps {
   initialUnit?: UnitType;
   initialPrepNote?: string;
   isEditingExisting?: boolean;
+  onOpenScaleSettings?: () => void;
   onClose: () => void;
   onConfirm: (qty: number, unit: UnitType, prepNote?: string) => void;
 }
@@ -37,9 +38,12 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
   initialUnit,
   initialPrepNote,
   isEditingExisting = false,
+  onOpenScaleSettings,
   onClose,
   onConfirm,
 }) => {
+  const scale = useScale();
+
   const defaultUnit: 'kg' | 'g' =
     initialUnit === 'g' || initialUnit === 'kg'
       ? initialUnit
@@ -53,9 +57,41 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
   const [selectedUnit, setSelectedUnit] = useState<'kg' | 'g'>(defaultUnit);
   const [weightInput, setWeightInput] = useState<string>(String(defaultQty));
   const [rupeeInput, setRupeeInput] = useState<string>('100');
+  const [followLiveScale, setFollowLiveScale] = useState<boolean>(
+    scale.isConnected && scale.autoFillEnabled && !isEditingExisting
+  );
   const [prepNote, setPrepNote] = useState<string>(
     initialPrepNote ?? product.prep_note ?? ''
   );
+
+  // Sync live reading from connected weighing scale automatically
+  useEffect(() => {
+    if (
+      !scale.isConnected ||
+      !followLiveScale ||
+      padMode !== 'weight' ||
+      scale.liveWeightKg === null ||
+      scale.liveWeightKg <= 0
+    ) {
+      return;
+    }
+    if (selectedUnit === 'g') {
+      setWeightInput(String(Math.round(scale.liveWeightKg * 1000)));
+    } else {
+      setWeightInput(String(roundWeight(scale.liveWeightKg)));
+    }
+  }, [followLiveScale, padMode, scale.isConnected, scale.liveWeightKg, selectedUnit]);
+
+  const applyLiveScaleWeight = () => {
+    if (scale.liveWeightKg === null || scale.liveWeightKg <= 0) return;
+    setPadMode('weight');
+    setFollowLiveScale(true);
+    if (selectedUnit === 'g') {
+      setWeightInput(String(Math.round(scale.liveWeightKg * 1000)));
+    } else {
+      setWeightInput(String(roundWeight(scale.liveWeightKg)));
+    }
+  };
 
   // Price per kg and per g regardless of product.unit ('kg' or 'g')
   const pricePerKg = useMemo(() => {
@@ -127,12 +163,14 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
   };
 
   const handlePresetWeight = (presetQty: number, presetUnit: 'kg' | 'g') => {
+    setFollowLiveScale(false);
     setPadMode('weight');
     setSelectedUnit(presetUnit);
     setWeightInput(String(presetQty));
   };
 
   const handlePresetRupee = (rs: number) => {
+    setFollowLiveScale(false);
     setPadMode('rupees');
     setRupeeInput(String(rs));
   };
@@ -149,6 +187,7 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
   };
 
   const handleKeypadPress = (key: string) => {
+    setFollowLiveScale(false);
     const setter = padMode === 'weight' ? setWeightInput : setRupeeInput;
     setter((prev) => {
       if (key === 'backspace') {
@@ -189,19 +228,16 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
         {/* Header */}
         <div className="px-5 py-4 bg-slate-900 text-white flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-slate-300 font-medium">
+            <div className="flex items-center gap-1.5 text-xs text-slate-300 font-medium">
               <Scale className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Quick Weight &amp; Rupee Pad</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono">{product.sku}</span>
+              <span>How much?</span>
             </div>
-            <h2 id="weight-pad-title" className="text-base font-bold truncate mt-0.5">
+            <h2 id="weight-pad-title" className="text-lg font-bold truncate mt-0.5">
               {product.name}
             </h2>
-            <p className="text-xs text-slate-300 font-mono tabular-nums mt-0.5">
-              Unit rate: {formatInr(pricePerKg)}/kg
-              {product.unit === 'g' ? ` (${formatInr(product.price_inr)}/g)` : ''} · Stock:{' '}
-              {formatQty(product.stock_qty, product.unit)}
+            <p className="text-sm text-slate-200 font-mono tabular-nums mt-0.5">
+              Price: {formatInr(pricePerKg)} / kg
+              {product.unit === 'g' ? ` (${formatInr(product.price_inr)}/g)` : ''}
             </p>
           </div>
 
@@ -216,6 +252,62 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4">
+          {/* Live Weighing Scale Strip */}
+          {scale.isConnected ? (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-emerald-800">
+                  {scale.mode === 'serial' ? 'Live USB Scale' : 'Test Scale'} ·{' '}
+                  {scale.isStable ? 'Stable' : 'Weighing...'}
+                </div>
+                <div className="text-lg font-bold font-mono tabular-nums text-emerald-950">
+                  {(scale.liveWeightKg ?? 0).toFixed(3)} kg
+                  <span className="text-xs font-sans font-medium text-emerald-700 ml-1.5">
+                    ({Math.round((scale.liveWeightKg ?? 0) * 1000)}g)
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {scale.mode === 'demo' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowLiveScale(true);
+                      scale.simulateDemoWeight();
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-xs font-bold text-emerald-900 min-h-[34px]"
+                  >
+                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                    New Weight
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={applyLiveScaleWeight}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold min-h-[34px]"
+                >
+                  {followLiveScale ? 'Reading Live' : 'Use Scale'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            onOpenScaleSettings && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
+                <span className="text-xs text-slate-600">
+                  Have a weighing machine connected?
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenScaleSettings}
+                  className="text-xs font-bold text-[#15803D] hover:underline whitespace-nowrap shrink-0"
+                >
+                  Connect Scale
+                </button>
+              </div>
+            )
+          )}
+
           {/* Instant Large-Touch Mode Switcher: Weight (kg / g) vs Rupee Amount (₹) */}
           <div
             role="tablist"
@@ -234,7 +326,7 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
               }`}
             >
               <Scale className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Weight (kg / g)</span>
+              <span>By Weight (kg / g)</span>
             </button>
             <button
               type="button"
@@ -248,7 +340,7 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
               }`}
             >
               <IndianRupee className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Rupee Amount (₹)</span>
+              <span>By Money (₹)</span>
             </button>
           </div>
 
@@ -284,7 +376,10 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
                     min="0"
                     step={selectedUnit === 'kg' ? '0.01' : '1'}
                     value={weightInput}
-                    onChange={(e) => setWeightInput(e.target.value)}
+                    onChange={(e) => {
+                      setFollowLiveScale(false);
+                      setWeightInput(e.target.value);
+                    }}
                     aria-label="Enter custom weight"
                     className="w-full px-3.5 py-2.5 text-xl font-mono tabular-nums font-bold border border-slate-300 rounded-lg focus:outline-none focus:border-brand-primary min-h-[50px]"
                   />
@@ -375,30 +470,30 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
             })}
           </div>
 
-          {/* Cut / Prep Note */}
+          {/* Short Note */}
           <label className="block space-y-1">
             <span className="text-xs font-medium text-slate-700">
-              Cut / Prep Note (Optional — prints on receipt)
+              Short Note (optional)
             </span>
             <input
               type="text"
               value={prepNote}
               onChange={(e) => setPrepNote(e.target.value)}
-              placeholder="e.g. Medium pieces, Skinless, Ripe"
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-brand-primary min-h-[40px]"
+              placeholder="e.g. Ripe, medium size"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-brand-primary min-h-[40px]"
             />
           </label>
 
           {/* Live Calculation Summary Bar */}
-          <div className="bg-brand-soft border border-brand-soft rounded-lg p-3.5 grid grid-cols-3 items-center gap-2">
+          <div className="bg-brand-soft border border-brand-soft rounded-xl p-3.5 grid grid-cols-3 items-center gap-2">
             <div className="space-y-0.5">
-              <div className="text-[11px] text-slate-600">Unit Rate</div>
+              <div className="text-[11px] text-slate-600">Rate</div>
               <div className="text-xs font-mono font-bold tabular-nums text-slate-900">
                 {formatInr(pricePerKg)}/kg
               </div>
             </div>
             <div className="space-y-0.5 text-center">
-              <div className="text-[11px] text-slate-600">Calculated Weight</div>
+              <div className="text-[11px] text-slate-600">Weight</div>
               <div className="text-xs sm:text-sm font-mono font-bold tabular-nums text-slate-900">
                 {computed.weightKg} kg{' '}
                 <span className="text-[11px] font-normal text-slate-600">
@@ -407,8 +502,8 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
               </div>
             </div>
             <div className="text-right space-y-0.5">
-              <div className="text-[11px] text-slate-600">Bill Amount</div>
-              <div className="text-base sm:text-lg font-mono font-bold tabular-nums text-brand-primary">
+              <div className="text-[11px] text-slate-600">Amount</div>
+              <div className="text-lg font-mono font-bold tabular-nums text-brand-primary">
                 {formatInr(computed.totalInr)}
               </div>
             </div>
@@ -419,16 +514,16 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-3 px-4 rounded-lg border border-slate-300 text-slate-700 font-medium text-sm hover:bg-slate-50 min-h-[48px]"
+              className="flex-1 py-3 px-4 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50 min-h-[48px]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!isValid}
-              className="flex-[2] py-3 px-4 rounded-lg bg-brand-primary disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-sm font-semibold min-h-[48px]"
+              className="flex-[2] py-3 px-4 rounded-xl bg-brand-primary disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-sm font-bold min-h-[48px]"
             >
-              {isEditingExisting ? 'Update Weight in Bill' : 'Add to Bill'}
+              {isEditingExisting ? 'Update Weight' : 'Add to Bill'}
             </button>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  Clock,
   Copy,
   Edit3,
   ExternalLink,
@@ -8,28 +9,36 @@ import {
   EyeOff,
   KeyRound,
   Lock,
+  Monitor,
+  MonitorCheck,
   PauseCircle,
   PlayCircle,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Store,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
 import { usePos } from '../../context/PosContext';
-import { Outlet, OutletTerminal, TerminalModule, User, UserRole } from '../../types/pos';
+import { Outlet, OutletTerminal, User, UserRole } from '../../types/pos';
 
 export const ShopTerminalsAdminView: React.FC = () => {
   const {
     snapshot,
     outlets,
     activeSubdomain,
+    currentDeviceIdentity,
     isMutating,
     showToast,
     buildShopTerminalUrl,
     listTenantTerminals,
     saveOutletTerminal,
     rotateTerminalToken,
+    approveWhitelistedDevice,
+    revokeWhitelistedDevice,
+    dismissDeviceRequest,
     saveStaffMember,
   } = usePos();
 
@@ -45,6 +54,11 @@ export const ShopTerminalsAdminView: React.FC = () => {
   const [revealedPinIds, setRevealedPinIds] = useState<Record<string, boolean>>({});
   const [editingLabelOutletId, setEditingLabelOutletId] = useState<string | null>(null);
   const [labelDraft, setLabelDraft] = useState<string>('');
+
+  // Manual Device Whitelist Modal
+  const [manualModalOutlet, setManualModalOutlet] = useState<Outlet | null>(null);
+  const [manualDeviceId, setManualDeviceId] = useState<string>('');
+  const [manualDeviceLabel, setManualDeviceLabel] = useState<string>('');
 
   // Add / Edit Cashier Modal
   const [staffModalOutlet, setStaffModalOutlet] = useState<Outlet | null>(null);
@@ -89,10 +103,19 @@ export const ShopTerminalsAdminView: React.FC = () => {
     const enabledCount = tenantOutlets.filter(
       (o) => terminalByOutletId.get(o.outlet_id)?.is_enabled
     ).length;
+    const whitelistedCount = tenantOutlets.filter((o) =>
+      Boolean(terminalByOutletId.get(o.outlet_id)?.whitelisted_device)
+    ).length;
+    const pendingCount = tenantOutlets.reduce(
+      (sum, o) => sum + (terminalByOutletId.get(o.outlet_id)?.pending_device_requests?.length ?? 0),
+      0
+    );
     const activeStaffCount = staff.filter((u) => u.is_active ?? true).length;
     return {
       totalOutlets: tenantOutlets.length,
       enabledCount,
+      whitelistedCount,
+      pendingCount,
       activeStaffCount,
     };
   }, [staff, tenantOutlets, terminalByOutletId]);
@@ -103,7 +126,7 @@ export const ShopTerminalsAdminView: React.FC = () => {
     try {
       await navigator.clipboard.writeText(url);
       setCopiedOutletId(outletId);
-      showToast('success', `Copied unique POS link for ${outletName}`);
+      showToast('success', `Copied linked POS URL for ${outletName}`);
       window.setTimeout(() => {
         setCopiedOutletId((curr) => (curr === outletId ? null : curr));
       }, 2200);
@@ -130,7 +153,8 @@ export const ShopTerminalsAdminView: React.FC = () => {
       terminal_label: term?.terminal_label ?? `${outlet.name} Counter`,
       is_enabled: !(term?.is_enabled ?? true),
       require_pin: term?.require_pin ?? true,
-      allowed_modules: term?.allowed_modules ?? ['pos', 'orders', 'items'],
+      device_whitelist_enabled: term?.device_whitelist_enabled ?? true,
+      allowed_modules: ['pos'],
     });
     await refreshDirectory();
   };
@@ -140,26 +164,19 @@ export const ShopTerminalsAdminView: React.FC = () => {
       terminal_label: term.terminal_label,
       is_enabled: term.is_enabled,
       require_pin: !term.require_pin,
-      allowed_modules: term.allowed_modules,
+      device_whitelist_enabled: term.device_whitelist_enabled,
+      allowed_modules: ['pos'],
     });
     await refreshDirectory();
   };
 
-  const handleToggleModule = async (
-    outlet: Outlet,
-    term: OutletTerminal,
-    moduleId: TerminalModule
-  ) => {
-    if (moduleId === 'pos') return; // Billing is always required
-    const exists = term.allowed_modules.includes(moduleId);
-    const nextModules: TerminalModule[] = exists
-      ? term.allowed_modules.filter((m) => m !== moduleId)
-      : [...term.allowed_modules, moduleId];
+  const handleToggleWhitelist = async (outlet: Outlet, term: OutletTerminal) => {
     await saveOutletTerminal(outlet.outlet_id, {
       terminal_label: term.terminal_label,
       is_enabled: term.is_enabled,
       require_pin: term.require_pin,
-      allowed_modules: nextModules,
+      device_whitelist_enabled: !term.device_whitelist_enabled,
+      allowed_modules: ['pos'],
     });
     await refreshDirectory();
   };
@@ -169,7 +186,8 @@ export const ShopTerminalsAdminView: React.FC = () => {
       terminal_label: labelDraft.trim() || term.terminal_label,
       is_enabled: term.is_enabled,
       require_pin: term.require_pin,
-      allowed_modules: term.allowed_modules,
+      device_whitelist_enabled: term.device_whitelist_enabled,
+      allowed_modules: ['pos'],
     });
     setEditingLabelOutletId(null);
     await refreshDirectory();
@@ -179,6 +197,55 @@ export const ShopTerminalsAdminView: React.FC = () => {
     await rotateTerminalToken(outletId);
     setConfirmRotateOutletId(null);
     await refreshDirectory();
+  };
+
+  const handleApproveThisComputer = async (outlet: Outlet) => {
+    await approveWhitelistedDevice(outlet.outlet_id, {
+      device_id: currentDeviceIdentity.device_id,
+      label: `${outlet.name} Counter PC`,
+      browser_summary: currentDeviceIdentity.browser_summary,
+    });
+    await refreshDirectory();
+  };
+
+  const handleApproveRequest = async (
+    outlet: Outlet,
+    req: { device_id: string; label: string; browser_summary: string }
+  ) => {
+    await approveWhitelistedDevice(outlet.outlet_id, req);
+    await refreshDirectory();
+  };
+
+  const handleRevokeDevice = async (outletId: string) => {
+    await revokeWhitelistedDevice(outletId);
+    await refreshDirectory();
+  };
+
+  const handleDismissRequest = async (outletId: string, deviceId: string) => {
+    await dismissDeviceRequest(outletId, deviceId);
+    await refreshDirectory();
+  };
+
+  const openManualWhitelistModal = (outlet: Outlet) => {
+    setManualModalOutlet(outlet);
+    setManualDeviceId('');
+    setManualDeviceLabel(`${outlet.name} Counter PC`);
+  };
+
+  const handleSaveManualDevice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualModalOutlet) return;
+    try {
+      await approveWhitelistedDevice(manualModalOutlet.outlet_id, {
+        device_id: manualDeviceId.trim().toUpperCase(),
+        label: manualDeviceLabel.trim() || 'Shop Counter PC',
+        browser_summary: 'Pre-whitelisted from Admin Portal',
+      });
+      setManualModalOutlet(null);
+      await refreshDirectory();
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Invalid Device ID format.');
+    }
   };
 
   const openAddStaffModal = (outlet: Outlet) => {
@@ -238,58 +305,73 @@ export const ShopTerminalsAdminView: React.FC = () => {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1 max-w-3xl">
           <div className="text-xs text-slate-500">
-            {tenant.name} · Owner Admin Portal · {activeSubdomain}
+            {tenant.name} · Admin Portal · {activeSubdomain}
           </div>
           <h1 className="text-2xl font-bold text-slate-900">
-            Shop POS Endpoints &amp; 6-Digit Access Keys
+            Linked POS App &amp; Single-Device Whitelist
           </h1>
           <p className="text-sm text-slate-600">
-            Each shop branch has a clean shareable POS link ({activeSubdomain}/&#123;shopid&#125;/pos).
-            Cashiers first authenticate the link with your 6-digit Shop Access Key (plus optional
-            4-digit cashier PIN) and are locked exclusively to that shop&apos;s billing terminal.
+            Each shop POS link is restricted to <strong>exactly 1 whitelisted computer</strong> (the
+            shop&apos;s billing PC) plus your 6-digit Shop Access Key. Approve or revoke the shop
+            computer right here—unknown devices are automatically blocked.
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => void refreshDirectory()}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 min-h-[40px] whitespace-nowrap shrink-0"
+        >
+          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+          Refresh Requests
+        </button>
       </div>
 
-      {/* 4-Column Summary Metric Strip */}
+      {/* 4-Column Summary Strip */}
       <section
-        aria-label="Shop terminal endpoints overview"
+        aria-label="Single-device whitelist summary"
         className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-slate-200"
       >
         <div className="p-4 space-y-1">
-          <div className="text-xs text-slate-500">Active Shop Endpoints</div>
+          <div className="text-xs text-slate-500">Whitelisted Computers</div>
+          <div className="text-xl font-bold text-slate-900 tabular-nums">
+            {summaryStats.whitelistedCount} / {summaryStats.totalOutlets}
+          </div>
+          <div className="text-xs text-slate-500">Max 1 computer per shop</div>
+        </div>
+
+        <div className="p-4 space-y-1">
+          <div className="text-xs text-slate-500">Pending Approvals</div>
+          <div
+            className={`text-xl font-bold tabular-nums ${
+              summaryStats.pendingCount > 0 ? 'text-amber-700' : 'text-slate-900'
+            }`}
+          >
+            {summaryStats.pendingCount}
+          </div>
+          <div className="text-xs text-slate-500">Devices waiting to be linked</div>
+        </div>
+
+        <div className="p-4 space-y-1">
+          <div className="text-xs text-slate-500">Active POS Links</div>
           <div className="text-xl font-bold text-slate-900 tabular-nums">
             {summaryStats.enabledCount} / {summaryStats.totalOutlets}
           </div>
-          <div className="text-xs text-slate-500">1 unique POS site per shop</div>
+          <div className="text-xs text-slate-500">Billing only</div>
         </div>
 
         <div className="p-4 space-y-1">
-          <div className="text-xs text-slate-500">Active Counter Staff</div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums">
-            {summaryStats.activeStaffCount}
+          <div className="text-xs text-slate-500">This Browser Device ID</div>
+          <div className="text-xs font-mono font-bold text-slate-900 pt-1 truncate">
+            {currentDeviceIdentity.device_id}
           </div>
-          <div className="text-xs text-slate-500">Protected by 4-digit PIN</div>
-        </div>
-
-        <div className="p-4 space-y-1">
-          <div className="text-xs text-slate-500">Cashier Terminal Scope</div>
-          <div className="text-sm font-bold text-slate-900 pt-1">
-            Billing · Receipts · Shift · Stock
+          <div className="text-xs text-slate-500 truncate">
+            {currentDeviceIdentity.browser_summary}
           </div>
-          <div className="text-xs text-slate-500">Owner portal strictly blocked</div>
-        </div>
-
-        <div className="p-4 space-y-1">
-          <div className="text-xs text-slate-500">Owner Kill-Switch &amp; Rotation</div>
-          <div className="text-sm font-bold text-slate-900 pt-1">
-            Instant Revoke &amp; Pause
-          </div>
-          <div className="text-xs text-slate-500">Old links stop working immediately</div>
         </div>
       </section>
 
-      {/* Per-Shop Terminal Cards */}
+      {/* Per-Shop Terminal & Whitelist Cards */}
       {loadingDirectory ? (
         <div className="space-y-4">
           <div className="h-56 bg-slate-200/70 rounded-xl animate-pulse" />
@@ -303,6 +385,13 @@ export const ShopTerminalsAdminView: React.FC = () => {
             const urls = term
               ? buildShopTerminalUrl(tenant.slug, term.outlet_slug)
               : null;
+            const approvedDevice = term?.whitelisted_device ?? null;
+            const pendingRequests = term?.pending_device_requests ?? [];
+            const isThisDeviceApproved = Boolean(
+              approvedDevice &&
+                approvedDevice.device_id.toUpperCase() ===
+                  currentDeviceIdentity.device_id.toUpperCase()
+            );
             const isCopied = copiedOutletId === outlet.outlet_id;
             const isKeyCopied = copiedKeyOutletId === outlet.outlet_id;
             const isKeyRevealed = Boolean(revealedKeyOutletIds[outlet.outlet_id]);
@@ -312,10 +401,10 @@ export const ShopTerminalsAdminView: React.FC = () => {
             return (
               <section
                 key={outlet.outlet_id}
-                aria-label={`${outlet.name} POS endpoint`}
+                aria-label={`${outlet.name} linked POS and device whitelist`}
                 className="bg-white border border-slate-200 rounded-xl overflow-hidden"
               >
-                {/* Shop Endpoint Header */}
+                {/* Header */}
                 <div className="p-5 border-b border-slate-100 flex flex-wrap items-start justify-between gap-4">
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -328,18 +417,20 @@ export const ShopTerminalsAdminView: React.FC = () => {
                         {outlet.code}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>
-                        {outlet.profile === 'restaurant'
-                          ? 'Restaurant POS'
-                          : 'Retail Weight POS'}
-                      </span>
-                      <span aria-hidden="true">·</span>
                       <span
                         className={`font-semibold ${
                           term?.is_enabled ? 'text-emerald-700' : 'text-amber-700'
                         }`}
                       >
-                        {term?.is_enabled ? 'Endpoint Active' : 'Endpoint Paused'}
+                        {term?.is_enabled ? 'POS Link Active' : 'POS Link Paused'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={`font-semibold ${
+                          approvedDevice ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {approvedDevice ? '1 Computer Whitelisted' : 'No Computer Linked'}
                       </span>
                     </div>
 
@@ -388,17 +479,7 @@ export const ShopTerminalsAdminView: React.FC = () => {
                       </div>
                     )}
 
-                    <p className="text-xs text-slate-500">
-                      {outlet.address}
-                      {term?.last_cashier_name && (
-                        <>
-                          {' · '}Last unlock by{' '}
-                          <span className="font-medium text-slate-700">
-                            {term.last_cashier_name}
-                          </span>
-                        </>
-                      )}
-                    </p>
+                    <p className="text-xs text-slate-500">{outlet.address}</p>
                   </div>
 
                   {/* Endpoint Controls */}
@@ -416,12 +497,12 @@ export const ShopTerminalsAdminView: React.FC = () => {
                       {term?.is_enabled ? (
                         <>
                           <PauseCircle className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
-                          Pause Terminal
+                          Pause POS
                         </>
                       ) : (
                         <>
                           <PlayCircle className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-                          Resume Terminal
+                          Resume POS
                         </>
                       )}
                     </button>
@@ -444,7 +525,7 @@ export const ShopTerminalsAdminView: React.FC = () => {
                           onClick={() => void handleRotateKey(outlet.outlet_id)}
                           className="px-3 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold min-h-[40px] whitespace-nowrap"
                         >
-                          Revoke Old &amp; Issue 6-Digit Key
+                          Revoke &amp; Issue Key
                         </button>
                         <button
                           type="button"
@@ -458,15 +539,155 @@ export const ShopTerminalsAdminView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Shareable Endpoint URL & Module Permissions */}
+                {/* Single Whitelisted Computer Section */}
+                {term && (
+                  <div className="p-5 border-b border-slate-100 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                          <MonitorCheck className="w-4 h-4 text-brand-primary" aria-hidden="true" />
+                          Whitelisted Shop Computer (1 Device Limit)
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Approving a new computer automatically revokes the previous one so only
+                          1 device can ever operate this POS.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!isThisDeviceApproved && (
+                          <button
+                            type="button"
+                            disabled={isMutating}
+                            onClick={() => void handleApproveThisComputer(outlet)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold min-h-[38px] whitespace-nowrap"
+                          >
+                            <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+                            Whitelist This Computer
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isMutating}
+                          onClick={() => openManualWhitelistModal(outlet)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 min-h-[38px] whitespace-nowrap"
+                        >
+                          Enter Device ID
+                        </button>
+                      </div>
+                    </div>
+
+                    {approvedDevice ? (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3.5">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-slate-900">
+                              {approvedDevice.label}
+                            </span>
+                            <span className="text-xs font-semibold text-emerald-700">
+                              · Authorized{isThisDeviceApproved ? ' (This Browser)' : ''}
+                            </span>
+                          </div>
+                          <div className="text-xs font-mono text-slate-700">
+                            {approvedDevice.device_id} · {approvedDevice.browser_summary}
+                          </div>
+                          {approvedDevice.last_seen_at && (
+                            <div className="text-[11px] text-slate-500">
+                              Last seen{' '}
+                              {new Date(approvedDevice.last_seen_at).toLocaleString('en-IN', {
+                                day: '2-digit',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={isMutating}
+                          onClick={() => void handleRevokeDevice(outlet.outlet_id)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-xs font-semibold text-red-700 min-h-[38px] shrink-0 whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          Revoke Device
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-start gap-3 rounded-xl border border-dashed border-amber-300 bg-amber-50/60 px-4 py-3.5 text-xs text-amber-900">
+                        <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                        <div className="space-y-0.5">
+                          <div className="font-semibold">
+                            No shop computer is whitelisted yet
+                          </div>
+                          <p className="text-amber-800/90">
+                            When the shop&apos;s PC opens the POS link, it will be blocked until
+                            you click <strong>Whitelist This Computer</strong> above, paste its{' '}
+                            <span className="font-mono">MBZ-...</span> Device ID, or approve its
+                            incoming request below.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Pending Device Requests Queue */}
+                    {pendingRequests.length > 0 && (
+                      <div className="space-y-2 pt-1">
+                        <div className="text-xs font-semibold text-amber-800 flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                          Pending Device Requests ({pendingRequests.length})
+                        </div>
+                        <div className="divide-y divide-slate-200 border border-amber-200 rounded-xl overflow-hidden bg-white">
+                          {pendingRequests.map((req) => (
+                            <div
+                              key={req.device_id}
+                              className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="text-sm font-semibold text-slate-900 truncate">
+                                  {req.label}
+                                </div>
+                                <div className="text-xs font-mono text-slate-600 truncate">
+                                  {req.device_id} · {req.browser_summary}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isMutating}
+                                  onClick={() => void handleApproveRequest(outlet, req)}
+                                  className="px-3.5 py-2 rounded-lg bg-brand-primary text-xs font-semibold min-h-[36px] whitespace-nowrap"
+                                >
+                                  Approve as Only Device
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isMutating}
+                                  onClick={() =>
+                                    void handleDismissRequest(outlet.outlet_id, req.device_id)
+                                  }
+                                  className="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 min-h-[36px]"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Shareable Linked POS URL & 6-Digit Key */}
                 {term && urls && (
                   <div className="px-5 py-4 bg-slate-50/70 border-b border-slate-100 space-y-4">
-                    {/* Shareable URL Row */}
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                           <Store className="w-3.5 h-3.5 text-brand-primary shrink-0" aria-hidden="true" />
-                          <span>Shareable Shop POS Endpoint</span>
+                          <span>Linked POS App URL</span>
                           <span className="text-slate-400 font-normal">
                             · Shop ID: <span className="font-mono text-slate-600">{term.outlet_slug}</span>
                           </span>
@@ -505,7 +726,7 @@ export const ShopTerminalsAdminView: React.FC = () => {
                           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-primary text-xs font-semibold min-h-[42px] whitespace-nowrap shrink-0"
                         >
                           <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                          Open POS Terminal
+                          Open Linked POS
                         </a>
                       </div>
                     </div>
@@ -525,7 +746,7 @@ export const ShopTerminalsAdminView: React.FC = () => {
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-500">
-                          Employees must enter this 6-digit key first when opening the POS link.
+                          Required on the whitelisted shop computer before billing opens.
                         </p>
                       </div>
 
@@ -566,19 +787,30 @@ export const ShopTerminalsAdminView: React.FC = () => {
                           ) : (
                             <>
                               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                              Copy 6-Digit Key
+                              Copy Key
                             </>
                           )}
                         </button>
                       </div>
                     </div>
 
-                    {/* Counter Modules & Auth Flow Allowed on This Endpoint */}
+                    {/* Security Rules */}
                     <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
                       <span className="font-semibold text-slate-700 flex items-center gap-1.5">
                         <ShieldCheck className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                        Terminal Rules:
+                        Security Rules:
                       </span>
+
+                      <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={term.device_whitelist_enabled}
+                          disabled={isMutating}
+                          onChange={() => void handleToggleWhitelist(outlet, term)}
+                          className="rounded border-slate-300 accent-slate-900"
+                        />
+                        <span>Enforce 1 Whitelisted Computer Only</span>
+                      </label>
 
                       <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
                         <input
@@ -588,39 +820,7 @@ export const ShopTerminalsAdminView: React.FC = () => {
                           onChange={() => void handleToggleRequirePin(outlet, term)}
                           className="rounded border-slate-300 accent-slate-900"
                         />
-                        <span>Require 4-Digit Cashier PIN after 6-Digit Key</span>
-                      </label>
-
-                      <label className="inline-flex items-center gap-1.5 text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked
-                          disabled
-                          className="rounded border-slate-300"
-                        />
-                        <span>POS Billing &amp; Receipts (Always On)</span>
-                      </label>
-
-                      <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={term.allowed_modules.includes('orders')}
-                          disabled={isMutating}
-                          onChange={() => void handleToggleModule(outlet, term, 'orders')}
-                          className="rounded border-slate-300 accent-slate-900"
-                        />
-                        <span>Orders &amp; Shift Close</span>
-                      </label>
-
-                      <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={term.allowed_modules.includes('items')}
-                          disabled={isMutating}
-                          onChange={() => void handleToggleModule(outlet, term, 'items')}
-                          className="rounded border-slate-300 accent-slate-900"
-                        />
-                        <span>Stock View (Read-Only Catalog + Wastage)</span>
+                        <span>Require 4-Digit Cashier PIN</span>
                       </label>
                     </div>
                   </div>
@@ -631,11 +831,10 @@ export const ShopTerminalsAdminView: React.FC = () => {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">
-                        Branch Cashiers &amp; 4-Digit Terminal PINs
+                        Branch Cashiers &amp; 4-Digit PINs
                       </h3>
                       <p className="text-xs text-slate-500">
-                        Only staff listed here (plus the store owner) can unlock{' '}
-                        <span className="font-medium text-slate-700">{outlet.name}</span>.
+                        Only staff listed here (on the whitelisted computer) can sign in to bill.
                       </p>
                     </div>
 
@@ -645,13 +844,13 @@ export const ShopTerminalsAdminView: React.FC = () => {
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 min-h-[40px] whitespace-nowrap shrink-0"
                     >
                       <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                      Add Branch Cashier
+                      Add Cashier
                     </button>
                   </div>
 
                   {outletStaff.length === 0 ? (
                     <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
-                      No cashiers assigned to this branch yet. Add a cashier with a 4-digit PIN above.
+                      No cashiers assigned yet. Add a cashier with a 4-digit PIN above.
                     </div>
                   ) : (
                     <div className="overflow-x-auto">
@@ -744,6 +943,87 @@ export const ShopTerminalsAdminView: React.FC = () => {
               </section>
             );
           })}
+        </div>
+      )}
+
+      {/* Manual Device ID Whitelist Modal */}
+      {manualModalOutlet && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="manual-device-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+        >
+          <form
+            onSubmit={handleSaveManualDevice}
+            className="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs text-slate-500">{manualModalOutlet.name}</div>
+                <h2 id="manual-device-modal-title" className="text-base font-bold text-slate-900">
+                  Whitelist Shop Computer by ID
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManualModalOutlet(null)}
+                aria-label="Close modal"
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-slate-600">
+                Open the POS link on the shop&apos;s computer to read its unique Device ID, then
+                paste it below. Any previously whitelisted computer will be disconnected.
+              </p>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-slate-700">Device ID</span>
+                <input
+                  type="text"
+                  required
+                  value={manualDeviceId}
+                  onChange={(e) => setManualDeviceId(e.target.value.toUpperCase())}
+                  placeholder="MBZ-XXXX-XXXX-XXXX"
+                  className="w-full px-3 py-2 text-sm font-mono uppercase tracking-wider border border-slate-300 rounded-lg focus:outline-none focus:border-slate-500"
+                />
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-slate-700">Computer Name</span>
+                <input
+                  type="text"
+                  required
+                  value={manualDeviceLabel}
+                  onChange={(e) => setManualDeviceLabel(e.target.value)}
+                  placeholder="e.g. Vadapalani Main Counter PC"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-slate-500"
+                />
+              </label>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setManualModalOutlet(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 min-h-[40px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isMutating}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-primary text-xs font-semibold min-h-[40px]"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                {isMutating ? 'Saving...' : 'Whitelist as Only Device'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

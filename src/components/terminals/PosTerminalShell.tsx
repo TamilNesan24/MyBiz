@@ -1,20 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   Info,
   KeyRound,
   Lock,
-  Package,
-  ReceiptText,
-  ShoppingCart,
+  ShieldCheck,
   Store,
   X,
 } from 'lucide-react';
 import { usePos } from '../../context/PosContext';
-import { Order, TerminalModule } from '../../types/pos';
-import { ItemsAndStockView } from '../items/ItemsAndStockView';
-import { OrdersAndShiftView } from '../orders/OrdersAndShiftView';
+import { Order } from '../../types/pos';
 import { PosBillingView } from '../pos/PosBillingView';
 import { ReceiptModal } from '../receipt/ReceiptModal';
 import { TerminalPinLockScreen } from './TerminalPinLockScreen';
@@ -23,9 +19,6 @@ export const PosTerminalShell: React.FC = () => {
   const {
     snapshot,
     activeUser,
-    activeView,
-    setActiveView,
-    cartLines,
     terminalAuthStatus,
     terminalResolution,
     lockTerminal,
@@ -36,43 +29,6 @@ export const PosTerminalShell: React.FC = () => {
   } = usePos();
 
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
-
-  const allowedModules = useMemo<TerminalModule[]>(() => {
-    const mods = terminalResolution?.terminal?.allowed_modules ?? ['pos', 'orders', 'items'];
-    return mods.includes('pos') ? mods : ['pos', ...mods];
-  }, [terminalResolution?.terminal?.allowed_modules]);
-
-  const navTabs: {
-    id: TerminalModule;
-    label: string;
-    icon: React.ReactNode;
-    badge?: number;
-  }[] = useMemo(() => {
-    const all: {
-      id: TerminalModule;
-      label: string;
-      icon: React.ReactNode;
-      badge?: number;
-    }[] = [
-      {
-        id: 'pos',
-        label: 'POS Billing',
-        icon: <ShoppingCart className="w-4 h-4 shrink-0" aria-hidden="true" />,
-        badge: cartLines.length > 0 ? cartLines.length : undefined,
-      },
-      {
-        id: 'orders',
-        label: 'Orders & Shift',
-        icon: <ReceiptText className="w-4 h-4 shrink-0" aria-hidden="true" />,
-      },
-      {
-        id: 'items',
-        label: 'Stock View',
-        icon: <Package className="w-4 h-4 shrink-0" aria-hidden="true" />,
-      },
-    ];
-    return all.filter((item) => allowedModules.includes(item.id));
-  }, [allowedModules, cartLines.length]);
 
   if (terminalAuthStatus !== 'unlocked') {
     return (
@@ -110,7 +66,7 @@ export const PosTerminalShell: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Locked Counter Header (Square Register / Petpooja Employee Terminal Bar) */}
+      {/* Locked Single-Device POS Register Header */}
       <header className="sticky top-0 z-30 bg-slate-900 text-white border-b border-slate-800 shrink-0">
         <div className="max-w-[1680px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           {/* Zone 1: Locked Shop Identity */}
@@ -125,56 +81,26 @@ export const PosTerminalShell: React.FC = () => {
               <div className="text-sm font-bold text-white truncate">
                 {snapshot?.outlet.name ?? terminalResolution?.outlet?.name}
               </div>
-              <div className="text-[11px] font-mono text-slate-400 truncate">
-                {snapshot?.outlet.code ?? terminalResolution?.outlet?.code} · Employee Register
+              <div className="text-[11px] text-slate-400 truncate">
+                Billing Screen
               </div>
             </div>
           </div>
 
-          {/* Zone 2: Permitted Terminal Modules */}
-          <nav
-            aria-label="POS terminal workspace"
-            className="flex items-center gap-1 p-1 bg-slate-800 rounded-lg border border-slate-700 overflow-x-auto"
-          >
-            {navTabs.map((tab) => {
-              const active = activeView === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveView(tab.id)}
-                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 min-h-[34px] transition-colors ${
-                    active
-                      ? 'bg-brand-primary shadow-sm'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
-                  }`}
-                >
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                  {tab.badge !== undefined && (
-                    <span
-                      className={`font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded ${
-                        active ? 'bg-black/25 text-white' : 'bg-slate-700 text-slate-200'
-                      }`}
-                    >
-                      {tab.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          {/* Zone 2: Whitelisted Device Marker */}
+          <div className="hidden sm:flex items-center gap-2 text-xs text-slate-300">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+            <span className="truncate max-w-[240px]">
+              {terminalResolution?.terminal?.whitelisted_device?.label ?? 'Approved Shop Computer'}
+            </span>
+          </div>
 
-          {/* Zone 3: Signed-in Cashier, Switch Cashier & Lock Device */}
+          {/* Zone 3: Cashier Info, Switch Staff & Lock */}
           <div className="flex items-center gap-2.5 shrink-0">
             {activeUser && (
               <div className="hidden md:block text-right pr-1">
-                <div className="text-xs font-semibold text-white">
-                  {activeUser.name}
-                </div>
-                <div className="text-[11px] capitalize text-slate-400">
-                  {activeUser.role}
-                </div>
+                <div className="text-xs font-semibold text-white">{activeUser.name}</div>
+                <div className="text-[11px] capitalize text-slate-400">{activeUser.role}</div>
               </div>
             )}
 
@@ -182,11 +108,11 @@ export const PosTerminalShell: React.FC = () => {
               <button
                 type="button"
                 onClick={() => lockTerminal(false)}
-                title="Switch cashier using 4-digit PIN"
+                title="Switch staff member using PIN"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-100 min-h-[38px] whitespace-nowrap shrink-0"
               >
                 <KeyRound className="w-3.5 h-3.5 text-slate-300" aria-hidden="true" />
-                Switch Cashier
+                Switch Staff
               </button>
             )}
 
@@ -231,7 +157,7 @@ export const PosTerminalShell: React.FC = () => {
         </div>
       )}
 
-      {/* Locked Terminal Main Content */}
+      {/* Strictly POS Billing Only */}
       <main className="flex-1 min-w-0">
         {error ? (
           <div className="max-w-lg mx-auto mt-16 p-6 bg-white border border-red-200 rounded-xl text-center space-y-2">
@@ -247,17 +173,7 @@ export const PosTerminalShell: React.FC = () => {
             </div>
           </div>
         ) : (
-          <>
-            {activeView === 'pos' && (
-              <PosBillingView onOpenReceipt={(order) => setReceiptOrder(order)} />
-            )}
-            {activeView === 'orders' && allowedModules.includes('orders') && (
-              <OrdersAndShiftView onOpenReceipt={(order) => setReceiptOrder(order)} />
-            )}
-            {activeView === 'items' && allowedModules.includes('items') && (
-              <ItemsAndStockView readOnlyCatalog />
-            )}
-          </>
+          <PosBillingView onOpenReceipt={(order) => setReceiptOrder(order)} />
         )}
       </main>
 

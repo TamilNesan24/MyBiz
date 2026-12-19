@@ -79,8 +79,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       order.bill_discount + order.item_discount_total > 0
         ? `Discounts: -${formatInr(order.bill_discount + order.item_discount_total)}`
         : '',
-      `GST (CGST+SGST): ${formatInr(roundPaise(order.cgst_total + order.sgst_total))}`,
-      `*GRAND TOTAL: ${formatInr(order.grand_total)}*`,
+      order.cgst_total + order.sgst_total > 0
+        ? `GST (CGST+SGST): ${formatInr(roundPaise(order.cgst_total + order.sgst_total))}`
+        : '',
+      `*TOTAL: ${formatInr(order.grand_total)}*`,
       `Paid via: ${paySummary}`,
       outlet.settings.receipt_footer_note || 'Thank you for shopping with us!',
       `Powered by MyBiz (${storeSubdomain})`,

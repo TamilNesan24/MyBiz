@@ -48,7 +48,7 @@ function formatStatusLabel(status: EnquiryStatus): string {
 }
 
 function formatAudienceLabel(audience: OfferBroadcast['audience']): string {
-  if (audience === 'khata_members') return 'Khata Credit Members';
+  if (audience === 'khata_members') return 'Regular Credit Customers';
   if (audience === 'recent_buyers') return 'Recent Repeat Buyers';
   return 'All Saved Customers';
 }
@@ -277,11 +277,11 @@ export const SocialHubView: React.FC = () => {
                 </li>
                 <li className="flex items-center gap-2">
                   <Check className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
-                  Daily stock, wastage log &amp; Khata ledger
+                  Single-computer whitelisted POS link
                 </li>
                 <li className="flex items-center gap-2">
                   <Check className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
-                  Shift cash reconciliation
+                  6-digit shop key &amp; optional cashier PIN
                 </li>
               </ul>
             </div>
@@ -1135,7 +1135,7 @@ export const SocialHubView: React.FC = () => {
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-500"
                 >
                   <option value="all_customers">All Saved Customers</option>
-                  <option value="khata_members">Khata Credit Members</option>
+                  <option value="khata_members">Regular Credit Customers</option>
                   <option value="recent_buyers">Recent Repeat Buyers</option>
                 </select>
               </label>

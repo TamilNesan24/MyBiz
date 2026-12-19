@@ -21,17 +21,9 @@ export type OrderStatus = 'completed' | 'voided';
 
 export type PaymentMode = 'cash' | 'upi' | 'card';
 
-export type AppView =
-  | 'dashboard'
-  | 'pos'
-  | 'items'
-  | 'orders'
-  | 'parties'
-  | 'social'
-  | 'terminals'
-  | 'settings';
+export type AppView = 'pos' | 'items' | 'social' | 'terminals';
 
-export type TerminalModule = 'pos' | 'orders' | 'items';
+export type TerminalModule = 'pos';
 
 export type AppMode = 'owner_portal' | 'pos_terminal';
 
@@ -39,6 +31,7 @@ export type TerminalAuthStatus =
   | 'loading'
   | 'invalid_link'
   | 'paused'
+  | 'device_blocked'
   | 'key_required'
   | 'pin_locked'
   | 'unlocked';
@@ -76,11 +69,20 @@ export interface Tenant {
   slug: string;
   name: string;
   legal_name: string;
+  owner_name?: string;
+  owner_phone?: string;
   primary_contact_email: string;
   gstin?: string;
   plan?: SubscriptionPlan;
   ui_config: UiConfig;
   created_at: string;
+}
+
+export interface OwnerSession {
+  tenant_id: string;
+  owner_name: string;
+  owner_phone: string;
+  signed_in_at: string;
 }
 
 export interface OutletSettings {
@@ -116,6 +118,7 @@ export interface User {
   outlet_id: string;
   name: string;
   role: UserRole;
+  phone?: string;
   terminal_pin: string;
   is_active?: boolean;
 }
@@ -129,6 +132,18 @@ export interface SafeTerminalStaff {
   is_active: boolean;
 }
 
+export type WhitelistedDeviceStatus = 'approved' | 'pending' | 'revoked';
+
+export interface WhitelistedDevice {
+  device_id: string;
+  label: string;
+  browser_summary: string;
+  status: WhitelistedDeviceStatus;
+  registered_at: string;
+  approved_at?: string;
+  last_seen_at?: string;
+}
+
 export interface OutletTerminal {
   terminal_id: string;
   tenant_id: string;
@@ -138,6 +153,9 @@ export interface OutletTerminal {
   access_token: string;
   is_enabled: boolean;
   require_pin: boolean;
+  device_whitelist_enabled: boolean;
+  whitelisted_device: WhitelistedDevice | null;
+  pending_device_requests: WhitelistedDevice[];
   allowed_modules: TerminalModule[];
   last_rotated_at: string;
   last_used_at?: string;
@@ -146,11 +164,14 @@ export interface OutletTerminal {
 }
 
 export interface TerminalResolution {
-  status: 'invalid_link' | 'paused' | 'key_required' | 'pin_locked';
+  status: 'invalid_link' | 'paused' | 'device_blocked' | 'key_required' | 'pin_locked';
   tenant?: Tenant;
   outlet?: Outlet;
   terminal?: Omit<OutletTerminal, 'access_token'>;
   staff?: SafeTerminalStaff[];
+  device_block_reason?: 'no_device_approved' | 'different_device_bound' | 'pending_approval';
+  current_device_id?: string;
+  bound_device_label?: string;
 }
 
 export interface Category {
