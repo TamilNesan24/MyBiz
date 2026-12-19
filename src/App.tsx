@@ -34,14 +34,14 @@ const PosWorkspace: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  // Strict single-device locked POS endpoint when opened via /{shopid}/pos
-  if (appMode === 'pos_terminal') {
-    return <PosTerminalShell />;
-  }
-
-  // Owner mobile-number login gate for Admin Portal
+  // Owner mobile-number login gate (also protects /{shopid}/pos directly during demo period)
   if (!ownerSession) {
     return <OwnerMobileLoginScreen />;
+  }
+
+  // Dedicated Counter Screen when opened via /{shopid}/pos
+  if (appMode === 'pos_terminal') {
+    return <PosTerminalShell />;
   }
 
   return (

@@ -760,16 +760,12 @@ export const ShopTerminalsAdminView: React.FC = () => {
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                           <KeyRound className="w-3.5 h-3.5 text-brand-primary shrink-0" aria-hidden="true" />
                           <span>6-Digit Shop Access Key</span>
-                          <span className="text-slate-400 font-normal">
-                            · Last rotated{' '}
-                            {new Date(term.last_rotated_at).toLocaleDateString('en-IN', {
-                              day: '2-digit',
-                              month: 'short',
-                            })}
+                          <span className="text-sky-700 font-semibold">
+                            · Paused for demo
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-500">
-                          Required on the whitelisted shop computer before billing opens.
+                          Counter Screen opens straight after mobile login during the demo period.
                         </p>
                       </div>
 

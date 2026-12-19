@@ -490,7 +490,7 @@ export class LocalStoragePosRepository implements PosRepository {
         prep_note: input.prep_note?.trim() || undefined,
         image_url:
           input.image_url !== undefined
-            ? input.image_url.trim() || undefined
+            ? input.image_url.trim()
             : db.products[idx].image_url,
         is_active: input.is_active,
       };

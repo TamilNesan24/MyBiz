@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   Info,
-  KeyRound,
-  Lock,
+  LogOut,
   ShieldCheck,
   Store,
   X,
@@ -21,7 +21,7 @@ export const PosTerminalShell: React.FC = () => {
     activeUser,
     terminalAuthStatus,
     terminalResolution,
-    lockTerminal,
+    signOutOwner,
     isLoading,
     error,
     toast,
@@ -31,6 +31,22 @@ export const PosTerminalShell: React.FC = () => {
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
 
   if (terminalAuthStatus !== 'unlocked') {
+    if (
+      terminalAuthStatus === 'loading' ||
+      (isLoading && terminalAuthStatus !== 'paused' && terminalAuthStatus !== 'invalid_link') ||
+      (activeUser?.role === 'owner' && terminalAuthStatus === 'key_required')
+    ) {
+      return (
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+          <div className="text-center space-y-2">
+            <div className="w-10 h-10 mx-auto rounded-xl bg-slate-900 flex items-center justify-center">
+              <Store className="w-5 h-5 text-white" aria-hidden="true" />
+            </div>
+            <p className="text-sm font-semibold text-slate-700">Opening billing screen...</p>
+          </div>
+        </div>
+      );
+    }
     return (
       <>
         <TerminalPinLockScreen />
@@ -105,7 +121,7 @@ export const PosTerminalShell: React.FC = () => {
             </span>
           </div>
 
-          {/* Zone 3: Cashier Info, Switch Staff & Lock */}
+          {/* Zone 3: Signed-in Owner Info, Admin Portal & Sign Out */}
           <div className="flex items-center gap-2.5 shrink-0">
             {activeUser && (
               <div className="hidden md:block text-right pr-1">
@@ -114,26 +130,23 @@ export const PosTerminalShell: React.FC = () => {
               </div>
             )}
 
-            {terminalResolution?.terminal?.require_pin !== false && (
-              <button
-                type="button"
-                onClick={() => lockTerminal(false)}
-                title="Switch staff member using PIN"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-100 min-h-[38px] whitespace-nowrap shrink-0"
-              >
-                <KeyRound className="w-3.5 h-3.5 text-slate-300" aria-hidden="true" />
-                Switch Staff
-              </button>
-            )}
+            <a
+              href="/"
+              title="Back to Admin Portal"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-100 min-h-[38px] whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-slate-300" aria-hidden="true" />
+              Admin
+            </a>
 
             <button
               type="button"
-              onClick={() => lockTerminal(true)}
-              title="Lock counter terminal back to 6-digit shop key"
+              onClick={signOutOwner}
+              title="Sign out"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-100 min-h-[38px] whitespace-nowrap shrink-0"
             >
-              <Lock className="w-3.5 h-3.5 text-slate-300" aria-hidden="true" />
-              Lock
+              <LogOut className="w-3.5 h-3.5 text-slate-300" aria-hidden="true" />
+              Sign Out
             </button>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Check, Eye, EyeOff, Plus, Trash2, Upload, X } from 'lucide-react';
+import { Camera, Check, Eye, EyeOff, Link2, Plus, Trash2, Upload, X } from 'lucide-react';
 import { usePos } from '../../context/PosContext';
 import { getProductImageUrl, PRESET_PRODUCT_PHOTOS } from '../../data/productVisuals';
 import { Product, UnitType } from '../../types/pos';
@@ -10,13 +10,19 @@ interface SimpleItemModalProps {
   onClose: () => void;
 }
 
-const UNIT_OPTIONS: { value: UnitType; label: string; hint: string }[] = [
+const PRIMARY_UNITS: { value: UnitType; label: string; hint: string }[] = [
   { value: 'kg', label: 'per kg', hint: 'Weight' },
   { value: 'g', label: 'per g', hint: 'Grams' },
   { value: 'piece', label: 'per piece', hint: 'Single' },
   { value: 'dozen', label: 'per dozen', hint: '12 pcs' },
   { value: 'pack', label: 'per pack', hint: 'Box / Bag' },
+  { value: 'pcs', label: 'per pcs', hint: 'Count' },
+  { value: 'plate', label: 'per plate', hint: 'Dish' },
+  { value: 'portion', label: 'per portion', hint: 'Serving' },
+  { value: 'glass', label: 'per glass', hint: 'Drink' },
 ];
+
+type PhotoFilter = 'all' | 'produce' | 'meat' | 'other';
 
 function compressImageToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -55,6 +61,7 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
   const { snapshot, saveProduct, deleteProduct, createCategory, isMutating, showToast } = usePos();
   const categories = snapshot?.categories ?? [];
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const isEditing = Boolean(product);
   const initialCategory =
@@ -70,6 +77,14 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
   const [imageUrl, setImageUrl] = useState<string>(
     product ? (getProductImageUrl(product) ?? '') : ''
   );
+  const [photoUrlDraft, setPhotoUrlDraft] = useState<string>(
+    product?.image_url && /^https?:\/\//i.test(product.image_url) ? product.image_url : ''
+  );
+  const [photoFilter, setPhotoFilter] = useState<PhotoFilter>('all');
+  const [showUrlInput, setShowUrlInput] = useState(false);
+  const [showMoreUnits, setShowMoreUnits] = useState<boolean>(
+    Boolean(product && !['kg', 'g', 'piece', 'dozen', 'pack'].includes(product.unit))
+  );
   const [isActive, setIsActive] = useState<boolean>(product ? product.is_active : true);
 
   // Quick inline new group creation
@@ -78,18 +93,32 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const visibleUnits = showMoreUnits ? PRIMARY_UNITS : PRIMARY_UNITS.slice(0, 5);
+  const visiblePresetPhotos =
+    photoFilter === 'all'
+      ? PRESET_PRODUCT_PHOTOS
+      : PRESET_PRODUCT_PHOTOS.filter((p) => p.group === photoFilter);
+
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const dataUrl = await compressImageToDataUrl(file);
       setImageUrl(dataUrl);
+      setPhotoUrlDraft('');
       setFormError(null);
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Unable to add photo.');
     } finally {
       e.target.value = '';
     }
+  };
+
+  const handleApplyPhotoUrl = () => {
+    const trimmed = photoUrlDraft.trim();
+    if (!trimmed) return;
+    setImageUrl(trimmed);
+    setShowUrlInput(false);
   };
 
   const handleAddGroup = async () => {
@@ -108,26 +137,36 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedName = name.trim();
-    const parsedPrice = parseFloat(priceInput);
+    const parsedPrice = priceInput.trim() === '' ? 0 : parseFloat(priceInput);
 
     if (!cleanedName) {
       setFormError('Please type the item name.');
       return;
     }
-    if (Number.isNaN(parsedPrice) || parsedPrice <= 0) {
-      setFormError('Please enter a price greater than 0.');
+    if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
+      setFormError('Please enter a valid price (0 or higher).');
       return;
     }
-    if (!categoryId) {
-      setFormError('Please pick a group for this item.');
-      return;
+
+    let resolvedCategoryId = categoryId;
+    if (!resolvedCategoryId && categories.length > 0) {
+      resolvedCategoryId = categories[0].category_id;
+    }
+    if (!resolvedCategoryId) {
+      try {
+        const defaultCat = await createCategory('Items');
+        resolvedCategoryId = defaultCat.category_id;
+      } catch {
+        setFormError('Please create a group first.');
+        return;
+      }
     }
 
     setFormError(null);
     try {
       await saveProduct({
         product_id: product?.product_id,
-        category_id: categoryId,
+        category_id: resolvedCategoryId,
         name: cleanedName,
         price_inr: parsedPrice,
         unit,
@@ -171,12 +210,10 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
         <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
           <div>
             <h2 id="simple-item-modal-title" className="text-lg font-bold">
-              {isEditing ? `Edit Item` : 'Add New Item'}
+              {isEditing ? 'Edit Item' : 'Add New Item'}
             </h2>
             <p className="text-xs text-slate-300">
-              {isEditing
-                ? 'Change the name, today’s price, unit, or photo'
-                : 'Add a vegetable, fruit, or pack to start billing immediately'}
+              Change the name, price, unit, group, or photo anytime
             </p>
           </div>
           <button
@@ -212,9 +249,7 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
 
           {/* 2. Price */}
           <label className="block space-y-1.5">
-            <span className="text-sm font-bold text-slate-900">
-              2. Today’s Price (₹)
-            </span>
+            <span className="text-sm font-bold text-slate-900">2. Today’s Price (₹)</span>
             <div className="relative">
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-xl font-bold font-mono text-slate-500">
                 ₹
@@ -222,8 +257,8 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
               <input
                 type="number"
                 inputMode="decimal"
-                min="0.01"
-                step="0.5"
+                min="0"
+                step="any"
                 value={priceInput}
                 onChange={(e) => setPriceInput(e.target.value)}
                 placeholder="0"
@@ -234,9 +269,18 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
 
           {/* 3. How is it sold? */}
           <div className="space-y-2">
-            <div className="text-sm font-bold text-slate-900">3. How is it sold?</div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold text-slate-900">3. How is it sold?</span>
+              <button
+                type="button"
+                onClick={() => setShowMoreUnits((prev) => !prev)}
+                className="text-xs font-semibold text-brand-primary hover:underline"
+              >
+                {showMoreUnits ? 'Fewer units' : 'More units'}
+              </button>
+            </div>
             <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-              {UNIT_OPTIONS.map((opt) => {
+              {visibleUnits.map((opt) => {
                 const active = unit === opt.value;
                 return (
                   <button
@@ -283,6 +327,12 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
                   type="text"
                   value={newGroupName}
                   onChange={(e) => setNewGroupName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleAddGroup();
+                    }
+                  }}
                   placeholder="Group name (e.g. Leafy Greens)"
                   className="flex-1 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg min-h-[40px]"
                 />
@@ -317,24 +367,25 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
             </div>
           </div>
 
-          {/* 5. Photo Picker (Visual Recognition!) */}
+          {/* 5. Photo Picker — Upload, Camera, Paste Link, or Pick Any Ready Photo */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-bold text-slate-900">
-                5. Photo (helps cashiers tap fast)
-              </span>
+              <span className="text-sm font-bold text-slate-900">5. Photo</span>
               {imageUrl && (
                 <button
                   type="button"
-                  onClick={() => setImageUrl('')}
-                  className="text-xs font-medium text-slate-500 hover:text-red-600"
+                  onClick={() => {
+                    setImageUrl('');
+                    setPhotoUrlDraft('');
+                  }}
+                  className="text-xs font-semibold text-red-600 hover:underline"
                 >
                   Remove photo
                 </button>
               )}
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <div className="w-24 h-20 rounded-xl border border-slate-200 bg-slate-100 overflow-hidden shrink-0 flex items-center justify-center">
                 {imageUrl ? (
                   <img
@@ -347,7 +398,7 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
                 )}
               </div>
 
-              <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -355,28 +406,101 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
                   onChange={handlePhotoUpload}
                   className="hidden"
                 />
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handlePhotoUpload}
+                  className="hidden"
+                />
+
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-800 min-h-[42px]"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 min-h-[40px]"
                 >
-                  <Upload className="w-4 h-4 text-slate-600" aria-hidden="true" />
-                  Upload Photo from Phone / PC
+                  <Upload className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                  Upload Photo
                 </button>
-                <p className="text-xs text-slate-500">
-                  Or tap a ready photo below:
-                </p>
+
+                <button
+                  type="button"
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 min-h-[40px]"
+                >
+                  <Camera className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                  Take Photo
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowUrlInput((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 min-h-[40px]"
+                >
+                  <Link2 className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                  Paste Link
+                </button>
+              </div>
+            </div>
+
+            {showUrlInput && (
+              <div className="flex items-center gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+                <input
+                  type="url"
+                  value={photoUrlDraft}
+                  onChange={(e) => setPhotoUrlDraft(e.target.value)}
+                  placeholder="https://... (paste any image link)"
+                  className="flex-1 px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg min-h-[38px]"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyPhotoUrl}
+                  className="px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold min-h-[38px]"
+                >
+                  Use
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-xs text-slate-500">Or pick a ready photo:</span>
+              <div className="inline-flex items-center gap-1 text-[11px] font-semibold">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'produce', label: 'Fruits & Veg' },
+                    { id: 'meat', label: 'Meat & Fish' },
+                    { id: 'other', label: 'Other' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setPhotoFilter(tab.id)}
+                    className={`px-2 py-1 rounded-lg transition-colors ${
+                      photoFilter === tab.id
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
             </div>
 
             <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
-              {PRESET_PRODUCT_PHOTOS.filter((p) => p.group === 'produce').map((photo) => {
+              {visiblePresetPhotos.map((photo) => {
                 const selected = imageUrl === photo.url;
                 return (
                   <button
                     key={photo.id}
                     type="button"
-                    onClick={() => setImageUrl(photo.url)}
+                    onClick={() => {
+                      setImageUrl(photo.url);
+                      setPhotoUrlDraft('');
+                    }}
                     title={photo.label}
                     className={`relative rounded-xl overflow-hidden border-2 aspect-[4/3] transition-colors ${
                       selected
@@ -416,9 +540,7 @@ export const SimpleItemModal: React.FC<SimpleItemModalProps> = ({
             </label>
 
             <div className="space-y-1">
-              <span className="text-xs font-semibold text-slate-700 block">
-                Billing Screen
-              </span>
+              <span className="text-xs font-semibold text-slate-700 block">Billing Screen</span>
               <button
                 type="button"
                 onClick={() => setIsActive((prev) => !prev)}

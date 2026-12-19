@@ -299,6 +299,8 @@ const DEFAULT_SCOPE: TenantContextScope = {
 
 const OWNER_SESSION_KEY = 'mybiz_owner_session_v1';
 const DEMO_OWNER_OTP = '4649';
+// Demo period: skip 6-digit counter access code & cashier PIN; require owner mobile login instead
+const DEMO_DIRECT_COUNTER_AFTER_LOGIN = true;
 
 function readStoredOwnerSession(): OwnerSession | null {
   if (typeof window === 'undefined') return null;
@@ -519,20 +521,49 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         currentDeviceIdentity.device_id
       );
       setTerminalResolution(res);
-      setTerminalAuthStatus(res.status);
+
       if (res.tenant && res.outlet) {
-        setScope({
+        const targetScope: TenantContextScope = {
           tenant_id: res.tenant.tenant_id,
           outlet_id: res.outlet.outlet_id,
-        });
+        };
+        setScope(targetScope);
+
+        // Demo period: open counter screen directly after owner mobile login (no 6-digit access code)
+        if (
+          DEMO_DIRECT_COUNTER_AFTER_LOGIN &&
+          res.status !== 'paused' &&
+          res.status !== 'invalid_link'
+        ) {
+          if (ownerSession && ownerSession.tenant_id === res.tenant.tenant_id) {
+            const outletSnap = await posRepository.getOutletSnapshot(targetScope);
+            setSnapshot(outletSnap);
+            setUnlockedStaff({
+              user_id: 'usr_owner_session',
+              tenant_id: res.tenant.tenant_id,
+              outlet_id: res.outlet.outlet_id,
+              name: ownerSession.owner_name,
+              role: 'owner',
+              is_active: true,
+            });
+            setActiveViewState('pos');
+            setTerminalAuthStatus('unlocked');
+            return;
+          }
+          // Wait for owner mobile login instead of prompting for 6-digit code
+          setTerminalAuthStatus('key_required');
+          return;
+        }
       }
+
+      setTerminalAuthStatus(res.status);
     } catch (err) {
       setTerminalAuthStatus('invalid_link');
       setError(err instanceof Error ? err.message : 'Unable to verify POS terminal link.');
     } finally {
       setIsLoading(false);
     }
-  }, [currentDeviceIdentity.device_id, initialTerminalRoute]);
+  }, [currentDeviceIdentity.device_id, initialTerminalRoute, ownerSession]);
 
   const requestCurrentDeviceWhitelist = useCallback(
     async (label: string) => {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Product } from '../types/pos';
 import posChickenCurryCutImg from '../assets/images/pos_chicken_curry_cut_1797066849032.jpg';
 import posChickenBonelessImg from '../assets/images/pos_chicken_boneless_1797066847001.jpg';
@@ -77,10 +77,18 @@ export const PRESET_PRODUCT_PHOTOS: PresetProductPhoto[] = [
   { id: 'mutton', label: 'Mutton Cut', group: 'meat', url: posMuttonCurryCutImg },
   { id: 'eggs', label: 'Eggs', group: 'other', url: posCountryEggsImg },
   { id: 'fish', label: 'Fish', group: 'meat', url: posSeafoodSurmaiImg },
+  { id: 'quail', label: 'Quail', group: 'meat', url: posQuailCleanedImg },
+  { id: 'country_chicken', label: 'Country Chicken', group: 'meat', url: posCountryChickenImg },
+  { id: 'kheema', label: 'Mutton Kheema', group: 'meat', url: posMuttonKheemaImg },
+  { id: 'chops', label: 'Mutton Chops', group: 'meat', url: posMuttonChopsImg },
+  { id: 'liver', label: 'Chicken Liver', group: 'meat', url: posChickenLiverImg },
+  { id: 'biryani', label: 'Biryani', group: 'other', url: posHyderabadiBiryaniImg },
 ];
 
 export function getProductImageUrl(product: Product): string | undefined {
-  return product.image_url || PRODUCT_PHOTO_BY_ID[product.product_id];
+  // Explicit empty string means the shop owner intentionally removed the photo
+  if (product.image_url === '') return undefined;
+  return product.image_url ?? PRODUCT_PHOTO_BY_ID[product.product_id];
 }
 
 function getTypographicMonogram(name: string): string {
@@ -124,6 +132,10 @@ export const ProductThumbnail: React.FC<ProductThumbnailProps> = ({
 }) => {
   const [imageFailed, setImageFailed] = useState(false);
   const photoUrl = getProductImageUrl(product);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [photoUrl]);
 
   if (photoUrl && !imageFailed) {
     return (
