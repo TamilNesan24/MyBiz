@@ -2,7 +2,9 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { posRepository } from '../repositories';
 import {
   CreateOrderInput,
+  CreateOutletForTenantInput,
   CreateSalesEnquiryInput,
+  CreateTenantWithOutletInput,
   SaveBotRuleInput,
   SaveProductInput,
   SaveReconciliationInput,
@@ -10,6 +12,7 @@ import {
   SendOfferBroadcastInput,
   UpdateOutletDetailsInput,
   UpdateSalesEnquiryInput,
+  UpdateTenantSubscriptionInput,
   UpsertCustomerInput,
 } from '../repositories/posRepository';
 import {
@@ -167,6 +170,16 @@ interface PosContextValue {
     notes?: string;
   }) => Promise<StockLogEntry>;
   updateTenantPlan: (plan: SubscriptionPlan) => Promise<Tenant>;
+  updateTenantSubscription: (
+    input: Omit<UpdateTenantSubscriptionInput, 'tenant_id'> & { tenant_id?: string }
+  ) => Promise<Tenant>;
+  createTenantWithOutlet: (
+    input: CreateTenantWithOutletInput,
+    options?: { signInAsOwner?: boolean }
+  ) => Promise<{ tenant: Tenant; outlet: Outlet; terminal: OutletTerminal }>;
+  createOutletForTenant: (
+    input: Omit<CreateOutletForTenantInput, 'tenant_id'> & { switchToNew?: boolean }
+  ) => Promise<{ outlet: Outlet; terminal: OutletTerminal }>;
   saveSocialConfig: (
     input: Omit<SaveSocialConfigInput, 'scope'>
   ) => Promise<SocialIntegrationConfig>;
@@ -179,6 +192,9 @@ interface PosContextValue {
   ) => Promise<SalesEnquiry>;
   // Owner Mobile Login Session (Admin Portal only — separate from /{shopid}/pos)
   ownerSession: OwnerSession | null;
+  lookupOwnerByPhone: (
+    phone: string
+  ) => Promise<{ tenant: Tenant; outletCount: number; ownerName: string } | null>;
   signInOwner: (phone: string, otpCode: string) => Promise<OwnerSession>;
   signOutOwner: () => void;
 
@@ -430,18 +446,25 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         let resolvedScope = targetScope;
 
         if (!initialSlugResolved) {
-          const requestedSlug = resolveInitialTenantSlug();
+          const sessionTenant = ownerSession
+            ? directory.tenants.find((t) => t.tenant_id === ownerSession.tenant_id)
+            : undefined;
+          const requestedSlug = sessionTenant?.slug ?? resolveInitialTenantSlug();
           const matchedTenant = directory.tenants.find(
-            (t) => t.slug.toLowerCase() === requestedSlug
+            (t) => t.slug.toLowerCase() === requestedSlug.toLowerCase()
           );
           if (matchedTenant) {
-            const firstOutlet = directory.outlets.find(
-              (o) => o.tenant_id === matchedTenant.tenant_id
-            );
-            if (firstOutlet) {
+            const preferredOutlet =
+              directory.outlets.find(
+                (o) =>
+                  o.tenant_id === matchedTenant.tenant_id &&
+                  o.outlet_id === 'outlet_hb_fruit'
+              ) ??
+              directory.outlets.find((o) => o.tenant_id === matchedTenant.tenant_id);
+            if (preferredOutlet) {
               resolvedScope = {
                 tenant_id: matchedTenant.tenant_id,
-                outlet_id: firstOutlet.outlet_id,
+                outlet_id: preferredOutlet.outlet_id,
               };
               if (
                 resolvedScope.tenant_id !== targetScope.tenant_id ||
@@ -478,7 +501,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsLoading(false);
       }
     },
-    [initialSlugResolved]
+    [initialSlugResolved, ownerSession]
   );
 
   const resolveTerminalGate = useCallback(async () => {
@@ -699,6 +722,24 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPendingSwitch(null);
   }, []);
 
+  const lookupOwnerByPhone = useCallback(async (rawPhone: string) => {
+    const cleanedPhone = rawPhone.replace(/\D/g, '').slice(-10);
+    if (cleanedPhone.length !== 10) return null;
+    const directory = await posRepository.listTenantsAndOutlets();
+    const matchedTenant = directory.tenants.find(
+      (t) => (t.owner_phone ?? '').replace(/\D/g, '').slice(-10) === cleanedPhone
+    );
+    if (!matchedTenant) return null;
+    const outletCount = directory.outlets.filter(
+      (o) => o.tenant_id === matchedTenant.tenant_id
+    ).length;
+    return {
+      tenant: matchedTenant,
+      outletCount,
+      ownerName: matchedTenant.owner_name || matchedTenant.name,
+    };
+  }, []);
+
   const signInOwner = useCallback(
     async (rawPhone: string, rawOtp: string): Promise<OwnerSession> => {
       const cleanedPhone = rawPhone.replace(/\D/g, '').slice(-10);
@@ -715,17 +756,18 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (!matchedTenant) {
         throw new Error(
-          'This mobile number is not registered as an owner. Try Subaer’s number: 9840944649.'
+          'This mobile number is not registered yet. Register a new shop below or sign in as Subaer (9840944649).'
         );
       }
 
-      if (cleanedOtp !== DEMO_OWNER_OTP) {
-        throw new Error('Wrong 4-digit code. Please enter 4649.');
+      const expectedCode = matchedTenant.owner_pin || DEMO_OWNER_OTP;
+      if (cleanedOtp !== expectedCode) {
+        throw new Error(`Wrong 4-digit code for ${matchedTenant.owner_name || matchedTenant.name}.`);
       }
 
       const session: OwnerSession = {
         tenant_id: matchedTenant.tenant_id,
-        owner_name: matchedTenant.owner_name || 'Subaer',
+        owner_name: matchedTenant.owner_name || matchedTenant.name,
         owner_phone: cleanedPhone,
         signed_in_at: new Date().toISOString(),
       };
@@ -739,6 +781,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setOwnerSession(session);
       setIsSubdomainLocked(true);
       setActiveViewState('pos');
+      clearCart();
 
       const preferredOutlet =
         directory.outlets.find(
@@ -758,7 +801,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('success', `Welcome back, ${session.owner_name}`);
       return session;
     },
-    [showToast]
+    [clearCart, showToast]
   );
 
   const signOutOwner = useCallback(() => {
@@ -1674,6 +1717,117 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [appMode, loadSnapshot, scope, showToast]
   );
 
+  const updateTenantSubscription = useCallback(
+    async (
+      input: Omit<UpdateTenantSubscriptionInput, 'tenant_id'> & { tenant_id?: string }
+    ) => {
+      const targetTenantId = input.tenant_id ?? scope.tenant_id;
+      setIsMutating(true);
+      try {
+        let updated: Tenant;
+        if (posRepository.updateTenantSubscription) {
+          updated = await posRepository.updateTenantSubscription({
+            ...input,
+            tenant_id: targetTenantId,
+          });
+        } else if (posRepository.updateTenantPlan) {
+          updated = await posRepository.updateTenantPlan(targetTenantId, input.plan);
+        } else {
+          throw new Error('Subscription updates are not available.');
+        }
+        await loadSnapshot(scope);
+        showToast(
+          'success',
+          `Plan updated to ${updated.plan === 'premium' ? 'Premium' : 'Starter'}`
+        );
+        return updated;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [loadSnapshot, scope, showToast]
+  );
+
+  const createTenantWithOutlet = useCallback(
+    async (
+      input: CreateTenantWithOutletInput,
+      options?: { signInAsOwner?: boolean }
+    ) => {
+      if (!posRepository.createTenantWithOutlet) {
+        throw new Error('Multi-shop onboarding is not supported by this database yet.');
+      }
+      setIsMutating(true);
+      try {
+        const created = await posRepository.createTenantWithOutlet(input);
+        const directory = await posRepository.listTenantsAndOutlets();
+        setTenants(directory.tenants);
+        setOutlets(directory.outlets);
+
+        if (options?.signInAsOwner) {
+          const session: OwnerSession = {
+            tenant_id: created.tenant.tenant_id,
+            owner_name: created.tenant.owner_name || created.tenant.name,
+            owner_phone: created.tenant.owner_phone || input.owner_phone.replace(/\D/g, '').slice(-10),
+            signed_in_at: new Date().toISOString(),
+          };
+          try {
+            window.localStorage.setItem(OWNER_SESSION_KEY, JSON.stringify(session));
+          } catch {
+            // Ignore storage errors
+          }
+          setOwnerSession(session);
+          setIsSubdomainLocked(true);
+          clearCart();
+          setActiveViewState('items');
+          setScope({
+            tenant_id: created.tenant.tenant_id,
+            outlet_id: created.outlet.outlet_id,
+          });
+        }
+
+        showToast('success', `${created.tenant.name} is ready!`);
+        return created;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [clearCart, showToast]
+  );
+
+  const createOutletForTenant = useCallback(
+    async (
+      input: Omit<CreateOutletForTenantInput, 'tenant_id'> & { switchToNew?: boolean }
+    ) => {
+      if (!posRepository.createOutletForTenant) {
+        throw new Error('Adding new branches is not supported by this database yet.');
+      }
+      setIsMutating(true);
+      try {
+        const created = await posRepository.createOutletForTenant({
+          tenant_id: scope.tenant_id,
+          shop_name: input.shop_name,
+          shop_address: input.shop_address,
+          phone: input.phone,
+          profile: input.profile,
+          primary_color: input.primary_color,
+        });
+        const nextScope: TenantContextScope = input.switchToNew
+          ? { tenant_id: scope.tenant_id, outlet_id: created.outlet.outlet_id }
+          : scope;
+        if (input.switchToNew) {
+          clearCart();
+          setScope(nextScope);
+        }
+        await loadSnapshot(nextScope);
+        showToast('success', `Added shop: ${created.outlet.name}`);
+        return created;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [clearCart, loadSnapshot, scope, showToast]
+  );
+
   const resetDemoData = useCallback(async () => {
     setIsMutating(true);
     try {
@@ -1736,6 +1890,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveShiftReconciliation,
     logStockMovement,
     updateTenantPlan,
+    updateTenantSubscription,
+    createTenantWithOutlet,
+    createOutletForTenant,
     saveSocialConfig,
     saveBotRule,
     sendOfferBroadcast,
@@ -1744,6 +1901,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     loadEnquiryIntoPos,
     appMode,
     ownerSession,
+    lookupOwnerByPhone,
     signInOwner,
     signOutOwner,
     terminalAuthStatus,

@@ -28,7 +28,9 @@ import { roundPaise, roundWeight } from '../utils/currency';
 import {
   ApproveWhitelistedDeviceInput,
   CreateOrderInput,
+  CreateOutletForTenantInput,
   CreateSalesEnquiryInput,
+  CreateTenantWithOutletInput,
   LogStockEntryInput,
   PosRepository,
   RecordKhataInput,
@@ -43,6 +45,7 @@ import {
   SendOfferBroadcastInput,
   UpdateOutletDetailsInput,
   UpdateSalesEnquiryInput,
+  UpdateTenantSubscriptionInput,
   UpsertCustomerInput,
   VerifyTerminalPinInput,
 } from './posRepository';
@@ -93,7 +96,7 @@ export class LocalStoragePosRepository implements PosRepository {
       const parsed = JSON.parse(raw) as PosDatabaseState;
       if (
         !parsed ||
-        ![4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].includes(parsed.version) ||
+        ![4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].includes(parsed.version) ||
         !Array.isArray(parsed.tenants) ||
         !Array.isArray(parsed.outlets) ||
         !Array.isArray(parsed.khata_transactions)
@@ -250,6 +253,31 @@ export class LocalStoragePosRepository implements PosRepository {
           });
         }
         parsed.version = 17;
+        this.writeDb(parsed);
+      }
+      if (parsed.version < 18) {
+        const seed = createSeedDatabase();
+        const seedTenantById = new Map(seed.tenants.map((t) => [t.tenant_id, t]));
+        parsed.tenants = parsed.tenants.map((t) => {
+          const seedT = seedTenantById.get(t.tenant_id);
+          return {
+            ...t,
+            owner_name: t.owner_name ?? seedT?.owner_name,
+            owner_phone: t.owner_phone ?? seedT?.owner_phone,
+            owner_pin: t.owner_pin ?? seedT?.owner_pin ?? '4649',
+            subscription_status: t.subscription_status ?? seedT?.subscription_status ?? 'trial',
+            subscription_renews_at:
+              t.subscription_renews_at ?? seedT?.subscription_renews_at,
+          };
+        });
+        // Demo period: temporarily disable device/IP lock restriction on terminals
+        parsed.outlet_terminals = (parsed.outlet_terminals ?? seed.outlet_terminals).map(
+          (t) => ({
+            ...t,
+            device_whitelist_enabled: false,
+          })
+        );
+        parsed.version = 18;
         this.writeDb(parsed);
       }
       return parsed;
@@ -1449,6 +1477,234 @@ export class LocalStoragePosRepository implements PosRepository {
       role: matchedUser.role,
       is_active: matchedUser.is_active ?? true,
     };
+  }
+
+  async updateTenantSubscription(input: UpdateTenantSubscriptionInput): Promise<Tenant> {
+    await delay(25);
+    const db = this.readDb();
+    const idx = db.tenants.findIndex((t) => t.tenant_id === input.tenant_id);
+    if (idx < 0) {
+      throw new Error('Business account not found.');
+    }
+    const updated: Tenant = {
+      ...db.tenants[idx],
+      plan: input.plan,
+      subscription_status: input.status ?? db.tenants[idx].subscription_status ?? 'active',
+      subscription_renews_at:
+        input.renews_at ?? db.tenants[idx].subscription_renews_at,
+    };
+    db.tenants[idx] = updated;
+    this.writeDb(db);
+    return updated;
+  }
+
+  async createTenantWithOutlet(
+    input: CreateTenantWithOutletInput
+  ): Promise<{ tenant: Tenant; outlet: Outlet; terminal: OutletTerminal }> {
+    await delay(40);
+    const cleanPhone = input.owner_phone.replace(/\D/g, '').slice(-10);
+    const cleanPin = input.owner_pin.replace(/\D/g, '').slice(0, 4);
+    const businessName = input.business_name.trim();
+    const ownerName = input.owner_name.trim();
+    const shopName = input.shop_name.trim() || businessName;
+
+    if (!businessName) throw new Error('Business name is required.');
+    if (!ownerName) throw new Error('Owner name is required.');
+    if (cleanPhone.length !== 10) {
+      throw new Error('Please enter a valid 10-digit mobile number.');
+    }
+    if (cleanPin.length !== 4) {
+      throw new Error('Please set a 4-digit sign-in code.');
+    }
+
+    const db = this.readDb();
+    const phoneTaken = db.tenants.some(
+      (t) => (t.owner_phone ?? '').replace(/\D/g, '').slice(-10) === cleanPhone
+    );
+    if (phoneTaken) {
+      throw new Error(
+        `Mobile number ${cleanPhone} is already registered. Sign in with it to add another branch.`
+      );
+    }
+
+    const now = new Date();
+    const trialEnds = new Date(now);
+    trialEnds.setDate(trialEnds.getDate() + 7);
+
+    const slugBase =
+      businessName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '')
+        .slice(0, 14) || 'shop';
+    const tenantSlug = db.tenants.some((t) => t.slug === slugBase)
+      ? `${slugBase}${Math.floor(10 + Math.random() * 89)}`
+      : slugBase;
+    const tenantId = generateId('tenant');
+    const primaryColor = input.primary_color || '#15803D';
+
+    const tenant: Tenant = {
+      tenant_id: tenantId,
+      slug: tenantSlug,
+      name: businessName,
+      legal_name: businessName,
+      owner_name: ownerName,
+      owner_phone: cleanPhone,
+      owner_pin: cleanPin,
+      primary_contact_email: input.email?.trim() || `${tenantSlug}@mybiz.in`,
+      plan: input.plan,
+      subscription_status: 'trial',
+      subscription_renews_at: trialEnds.toISOString(),
+      ui_config: {
+        primaryColor,
+        accentColor: '#16A34A',
+        brandBadgeText: businessName,
+        showSidebarBadges: true,
+        defaultBillingMode: 'pos_grid',
+      },
+      created_at: now.toISOString(),
+    };
+
+    db.tenants.push(tenant);
+    this.writeDb(db);
+
+    const { outlet, terminal } = await this.createOutletForTenant({
+      tenant_id: tenantId,
+      shop_name: shopName,
+      shop_address: input.shop_address.trim(),
+      phone: cleanPhone,
+      profile: input.profile,
+      primary_color: primaryColor,
+    });
+
+    return { tenant, outlet, terminal };
+  }
+
+  async createOutletForTenant(
+    input: CreateOutletForTenantInput
+  ): Promise<{ outlet: Outlet; terminal: OutletTerminal }> {
+    await delay(35);
+    const db = this.readDb();
+    const tenant = db.tenants.find((t) => t.tenant_id === input.tenant_id);
+    if (!tenant) {
+      throw new Error('Business account not found.');
+    }
+
+    const shopName = input.shop_name.trim();
+    if (!shopName) throw new Error('Shop name is required.');
+
+    const existingCount = db.outlets.filter(
+      (o) => o.tenant_id === tenant.tenant_id
+    ).length;
+    const shortPrefix =
+      tenant.slug.replace(/[^a-z0-9]/gi, '').slice(0, 3).toUpperCase() || 'SHP';
+    const seq = String(existingCount + 1).padStart(2, '0');
+    const code = `${shortPrefix}-S${seq}`;
+    const baseOutletSlug = `${shortPrefix.toLowerCase()}-s${seq}`;
+    const outletSlug = db.outlet_terminals.some(
+      (t) => t.outlet_slug.toLowerCase() === baseOutletSlug
+    )
+      ? `${baseOutletSlug}-${Math.floor(10 + Math.random() * 89)}`
+      : baseOutletSlug;
+
+    const outletId = generateId('outlet');
+    const primaryColor = input.primary_color || tenant.ui_config.primaryColor || '#15803D';
+    const isWeight = input.profile === 'retail_weight';
+    const isRestaurant = input.profile === 'restaurant';
+    const nowIso = new Date().toISOString();
+
+    const outlet: Outlet = {
+      outlet_id: outletId,
+      tenant_id: tenant.tenant_id,
+      name: shopName,
+      code,
+      profile: input.profile,
+      tagline: isWeight
+        ? 'Fresh daily weighing & billing'
+        : isRestaurant
+          ? 'Fast counter & takeaway billing'
+          : 'Simple retail billing',
+      address: input.shop_address.trim() || 'Shop Address',
+      phone: input.phone.trim() || tenant.owner_phone || '',
+      gstin: tenant.gstin || '',
+      settings: {
+        enable_weight_units: isWeight,
+        enable_wastage_log: false,
+        enable_kot: isRestaurant,
+        enable_tables: false,
+        receipt_width: '80mm',
+        default_gst_rate: 0,
+        tax_inclusive: true,
+        receipt_footer_note: `Thank you for shopping at ${shopName}!`,
+      },
+      ui_config: {
+        ...tenant.ui_config,
+        primaryColor,
+        brandBadgeText: shopName,
+      },
+    };
+
+    const ownerUser: User = {
+      user_id: generateId('usr_owner'),
+      tenant_id: tenant.tenant_id,
+      outlet_id: outletId,
+      name: tenant.owner_name || 'Owner',
+      role: 'owner',
+      phone: tenant.owner_phone,
+      terminal_pin: tenant.owner_pin || '4649',
+      is_active: true,
+    };
+
+    const defaultCategories = isWeight
+      ? ['Fresh Vegetables', 'Fresh Fruits', 'Daily Greens']
+      : isRestaurant
+        ? ['Main Dishes', 'Snacks & Sides', 'Drinks']
+        : ['Popular Items', 'Essentials'];
+
+    const createdCategories: Category[] = defaultCategories.map((name, idx) => ({
+      category_id: generateId('cat'),
+      tenant_id: tenant.tenant_id,
+      outlet_id: outletId,
+      name,
+      sort_order: idx + 1,
+    }));
+
+    const terminal: OutletTerminal = {
+      terminal_id: generateId('term'),
+      tenant_id: tenant.tenant_id,
+      outlet_id: outletId,
+      outlet_slug: outletSlug,
+      terminal_label: `${shopName} Counter`,
+      access_token: generateTerminalToken(),
+      is_enabled: true,
+      require_pin: true,
+      // Demo period: temporarily allow any computer/IP until owner enables 1-PC lock
+      device_whitelist_enabled: false,
+      whitelisted_device: null,
+      pending_device_requests: [],
+      allowed_modules: ['pos'],
+      last_rotated_at: nowIso,
+      created_at: nowIso,
+    };
+
+    db.outlets.push(outlet);
+    db.users.push(ownerUser);
+    db.categories.push(...createdCategories);
+    db.outlet_terminals.push(terminal);
+    db.social_configs.push({
+      tenant_id: tenant.tenant_id,
+      outlet_id: outletId,
+      is_whatsapp_connected: false,
+      whatsapp_number: input.phone.trim() || tenant.owner_phone || '',
+      whatsapp_display_name: shopName,
+      auto_reply_enabled: false,
+      send_bill_receipt_on_wa: true,
+      welcome_bot_message: `Welcome to ${shopName}! Message us for today’s rates.`,
+      away_bot_message: `Thanks for messaging ${shopName}. We’ll reply shortly.`,
+      updated_at: nowIso,
+    });
+
+    this.writeDb(db);
+    return { outlet, terminal };
   }
 
   async resetDemoData(): Promise<void> {

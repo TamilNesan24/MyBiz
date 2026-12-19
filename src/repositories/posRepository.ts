@@ -10,6 +10,7 @@ import {
   Order,
   OrderItem,
   Outlet,
+  OutletProfile,
   OutletSettings,
   OutletSnapshot,
   OutletTerminal,
@@ -24,6 +25,7 @@ import {
   StockEntryType,
   StockLogEntry,
   SubscriptionPlan,
+  SubscriptionStatus,
   Tenant,
   TenantContextScope,
   TerminalModule,
@@ -218,6 +220,35 @@ export interface VerifyTerminalPinInput {
   device_id?: string;
 }
 
+export interface CreateTenantWithOutletInput {
+  business_name: string;
+  owner_name: string;
+  owner_phone: string;
+  owner_pin: string;
+  shop_name: string;
+  shop_address: string;
+  profile: OutletProfile;
+  plan: SubscriptionPlan;
+  primary_color?: string;
+  email?: string;
+}
+
+export interface CreateOutletForTenantInput {
+  tenant_id: string;
+  shop_name: string;
+  shop_address: string;
+  phone: string;
+  profile: OutletProfile;
+  primary_color?: string;
+}
+
+export interface UpdateTenantSubscriptionInput {
+  tenant_id: string;
+  plan: SubscriptionPlan;
+  status?: SubscriptionStatus;
+  renews_at?: string;
+}
+
 /**
  * Backend-agnostic async repository contract.
  * Every operation enforces tenant_id + outlet_id isolation so swapping
@@ -238,6 +269,13 @@ export interface PosRepository {
   saveShiftReconciliation(input: SaveReconciliationInput): Promise<ShiftReconciliation>;
   logStockEntry(input: LogStockEntryInput): Promise<StockLogEntry>;
   updateTenantPlan?(tenantId: string, plan: SubscriptionPlan): Promise<Tenant>;
+  updateTenantSubscription?(input: UpdateTenantSubscriptionInput): Promise<Tenant>;
+  createTenantWithOutlet?(
+    input: CreateTenantWithOutletInput
+  ): Promise<{ tenant: Tenant; outlet: Outlet; terminal: OutletTerminal }>;
+  createOutletForTenant?(
+    input: CreateOutletForTenantInput
+  ): Promise<{ outlet: Outlet; terminal: OutletTerminal }>;
   saveSocialConfig?(input: SaveSocialConfigInput): Promise<SocialIntegrationConfig>;
   saveBotRule?(input: SaveBotRuleInput): Promise<BotRule>;
   sendOfferBroadcast?(input: SendOfferBroadcastInput): Promise<OfferBroadcast>;

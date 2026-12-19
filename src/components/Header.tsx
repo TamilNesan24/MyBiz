@@ -12,6 +12,7 @@ const VIEW_LABELS: Record<AppView, string> = {
   items: 'Items & Prices',
   social: 'Social Media',
   terminals: 'Shop Computer',
+  shops: 'Shops & Plan',
 };
 
 export const Header: React.FC<HeaderProps> = ({ onOpenMobileSidebar }) => {

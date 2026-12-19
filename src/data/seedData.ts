@@ -42,6 +42,12 @@ function todayIsoAt(hours: number, minutes: number): string {
   return d.toISOString();
 }
 
+function daysFromNowIso(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString();
+}
+
 export function createSeedDatabase(): PosDatabaseState {
   const tenants: Tenant[] = [
     {
@@ -51,11 +57,14 @@ export function createSeedDatabase(): PosDatabaseState {
       legal_name: 'Hanifa Bhai Meat & Fresh Produce Co.',
       owner_name: 'Subaer',
       owner_phone: '9840944649',
+      owner_pin: '4649',
       primary_contact_email: 'orders@hanifabhai.in',
       gstin: '33AABCH7412N1Z4',
       plan: 'premium',
+      subscription_status: 'trial',
+      subscription_renews_at: daysFromNowIso(7),
       ui_config: {
-        primaryColor: '#B91C1C',
+        primaryColor: '#15803D',
         accentColor: '#16A34A',
         brandBadgeText: 'Hanifa Bhai',
         showSidebarBadges: true,
@@ -68,9 +77,14 @@ export function createSeedDatabase(): PosDatabaseState {
       slug: 'freshharvest',
       name: 'FreshHarvest Enterprises',
       legal_name: 'FreshHarvest Retail & Foods Pvt. Ltd.',
+      owner_name: 'Kavya Nair',
+      owner_phone: '9884012345',
+      owner_pin: '2345',
       primary_contact_email: 'ops@freshharvest.in',
       gstin: '29AABCF4821K1Z5',
       plan: 'starter',
+      subscription_status: 'active',
+      subscription_renews_at: daysFromNowIso(30),
       ui_config: {
         primaryColor: '#0F766E',
         accentColor: '#059669',
@@ -85,9 +99,14 @@ export function createSeedDatabase(): PosDatabaseState {
       slug: 'spiceroute',
       name: 'SpiceRoute Kitchen',
       legal_name: 'SpiceRoute Hospitality LLP',
+      owner_name: 'Aravind Subramanian',
+      owner_phone: '9840154321',
+      owner_pin: '4321',
       primary_contact_email: 'billing@spiceroutekitchen.in',
       gstin: '33AAECS9104M1Z9',
       plan: 'premium',
+      subscription_status: 'active',
+      subscription_renews_at: daysFromNowIso(30),
       ui_config: {
         primaryColor: '#B45309',
         accentColor: '#D97706',
@@ -2548,7 +2567,7 @@ export function createSeedDatabase(): PosDatabaseState {
       access_token: '739154',
       is_enabled: true,
       require_pin: true,
-      device_whitelist_enabled: true,
+      device_whitelist_enabled: false,
       whitelisted_device: null,
       pending_device_requests: [],
       allowed_modules: ['pos'],
@@ -2566,7 +2585,7 @@ export function createSeedDatabase(): PosDatabaseState {
       access_token: '482910',
       is_enabled: true,
       require_pin: true,
-      device_whitelist_enabled: true,
+      device_whitelist_enabled: false,
       whitelisted_device: null,
       pending_device_requests: [],
       allowed_modules: ['pos'],
@@ -2584,7 +2603,7 @@ export function createSeedDatabase(): PosDatabaseState {
       access_token: '614820',
       is_enabled: true,
       require_pin: true,
-      device_whitelist_enabled: true,
+      device_whitelist_enabled: false,
       whitelisted_device: null,
       pending_device_requests: [],
       allowed_modules: ['pos'],
@@ -2601,7 +2620,7 @@ export function createSeedDatabase(): PosDatabaseState {
       access_token: '925037',
       is_enabled: true,
       require_pin: true,
-      device_whitelist_enabled: true,
+      device_whitelist_enabled: false,
       whitelisted_device: null,
       pending_device_requests: [],
       allowed_modules: ['pos'],
@@ -2618,7 +2637,7 @@ export function createSeedDatabase(): PosDatabaseState {
       access_token: '358146',
       is_enabled: true,
       require_pin: true,
-      device_whitelist_enabled: true,
+      device_whitelist_enabled: false,
       whitelisted_device: null,
       pending_device_requests: [],
       allowed_modules: ['pos'],
@@ -2634,7 +2653,7 @@ export function createSeedDatabase(): PosDatabaseState {
   }));
 
   return {
-    version: 17,
+    version: 18,
     tenants,
     outlets,
     users,

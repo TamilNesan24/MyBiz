@@ -89,9 +89,19 @@ export const PosTerminalShell: React.FC = () => {
 
           {/* Zone 2: Whitelisted Device Marker */}
           <div className="hidden sm:flex items-center gap-2 text-xs text-slate-300">
-            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+            <ShieldCheck
+              className={`w-4 h-4 shrink-0 ${
+                terminalResolution?.terminal?.device_whitelist_enabled
+                  ? 'text-emerald-400'
+                  : 'text-amber-400'
+              }`}
+              aria-hidden="true"
+            />
             <span className="truncate max-w-[240px]">
-              {terminalResolution?.terminal?.whitelisted_device?.label ?? 'Approved Shop Computer'}
+              {terminalResolution?.terminal?.device_whitelist_enabled
+                ? terminalResolution?.terminal?.whitelisted_device?.label ??
+                  'Approved Shop Computer'
+                : 'Demo Mode · Open on any device'}
             </span>
           </div>
 

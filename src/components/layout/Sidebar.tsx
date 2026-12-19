@@ -5,6 +5,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ShoppingCart,
+  Store,
   Tag,
   User as UserIcon,
   X,
@@ -53,6 +54,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const pendingDeviceCount = snapshot?.terminal?.pending_device_requests?.length ?? 0;
 
+  const SHOW_SHOPS_AND_PLAN = false;
+
   const navItems: {
     id: AppView;
     label: string;
@@ -84,10 +87,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       id: 'terminals',
       label: 'Shop Computer',
-      helper: 'Approve billing PC',
+      helper: 'POS link & device lock',
       icon: <Monitor className="w-5 h-5 shrink-0" aria-hidden="true" />,
       badge: pendingDeviceCount > 0 ? pendingDeviceCount : undefined,
     },
+    ...(SHOW_SHOPS_AND_PLAN
+      ? [
+          {
+            id: 'shops' as AppView,
+            label: 'Shops & Plan',
+            helper: 'Branches & subscription',
+            icon: <Store className="w-5 h-5 shrink-0" aria-hidden="true" />,
+          },
+        ]
+      : []),
   ];
 
   const handleSelectView = (view: AppView) => {

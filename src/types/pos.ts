@@ -21,7 +21,7 @@ export type OrderStatus = 'completed' | 'voided';
 
 export type PaymentMode = 'cash' | 'upi' | 'card';
 
-export type AppView = 'pos' | 'items' | 'social' | 'terminals';
+export type AppView = 'pos' | 'items' | 'social' | 'terminals' | 'shops';
 
 export type TerminalModule = 'pos';
 
@@ -37,6 +37,8 @@ export type TerminalAuthStatus =
   | 'unlocked';
 
 export type SubscriptionPlan = 'starter' | 'premium';
+
+export type SubscriptionStatus = 'trial' | 'active' | 'expired';
 
 export type SocialChannel = 'whatsapp' | 'instagram' | 'facebook';
 
@@ -71,9 +73,12 @@ export interface Tenant {
   legal_name: string;
   owner_name?: string;
   owner_phone?: string;
+  owner_pin?: string;
   primary_contact_email: string;
   gstin?: string;
   plan?: SubscriptionPlan;
+  subscription_status?: SubscriptionStatus;
+  subscription_renews_at?: string;
   ui_config: UiConfig;
   created_at: string;
 }

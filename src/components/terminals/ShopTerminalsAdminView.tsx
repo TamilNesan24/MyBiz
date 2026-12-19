@@ -311,9 +311,9 @@ export const ShopTerminalsAdminView: React.FC = () => {
             Linked POS App &amp; Single-Device Whitelist
           </h1>
           <p className="text-sm text-slate-600">
-            Each shop POS link is restricted to <strong>exactly 1 whitelisted computer</strong> (the
-            shop&apos;s billing PC) plus your 6-digit Shop Access Key. Approve or revoke the shop
-            computer right here—unknown devices are automatically blocked.
+            Device/IP restriction is <strong>temporarily turned off for the demo period</strong> so
+            your team can test from any computer or tablet. You can turn{' '}
+            <strong>Enforce 1 Whitelisted Computer Only</strong> back on anytime below.
           </p>
         </div>
 
@@ -427,10 +427,18 @@ export const ShopTerminalsAdminView: React.FC = () => {
                       <span aria-hidden="true">·</span>
                       <span
                         className={`font-semibold ${
-                          approvedDevice ? 'text-emerald-700' : 'text-amber-700'
+                          !term?.device_whitelist_enabled
+                            ? 'text-sky-700'
+                            : approvedDevice
+                              ? 'text-emerald-700'
+                              : 'text-amber-700'
                         }`}
                       >
-                        {approvedDevice ? '1 Computer Whitelisted' : 'No Computer Linked'}
+                        {!term?.device_whitelist_enabled
+                          ? 'Demo Mode: Open Access'
+                          : approvedDevice
+                            ? '1 Computer Whitelisted'
+                            : 'No Computer Linked'}
                       </span>
                     </div>
 
@@ -613,6 +621,21 @@ export const ShopTerminalsAdminView: React.FC = () => {
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           Revoke Device
                         </button>
+                      </div>
+                    ) : !term.device_whitelist_enabled ? (
+                      <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3.5 text-xs text-sky-900">
+                        <ShieldCheck className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" aria-hidden="true" />
+                        <div className="space-y-0.5">
+                          <div className="font-semibold">
+                            Demo Mode Active — No device or IP restriction
+                          </div>
+                          <p className="text-sky-800/90">
+                            Any laptop, desktop, or tablet can open this shop&apos;s POS link right
+                            now using the 6-digit key below. Enable{' '}
+                            <strong>Enforce 1 Whitelisted Computer Only</strong> below whenever
+                            you&apos;re ready to lock it after testing.
+                          </p>
+                        </div>
                       </div>
                     ) : (
                       <div className="flex items-start gap-3 rounded-xl border border-dashed border-amber-300 bg-amber-50/60 px-4 py-3.5 text-xs text-amber-900">

@@ -9,6 +9,7 @@ import {
   Pencil,
   Phone,
   Plus,
+  Printer,
   QrCode,
   Scale,
   Search,
@@ -20,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePos } from '../../context/PosContext';
+import { usePrinter } from '../../context/PrinterContext';
 import { useScale } from '../../context/ScaleContext';
 import {
   CartLineInput,
@@ -38,6 +40,7 @@ import { ProductThumbnail } from '../../data/productVisuals';
 import { SimpleItemModal } from '../items/SimpleItemModal';
 import { QuickWeightPadModal } from '../verticals/retailWeight/QuickWeightPadModal';
 import { CheckoutModal, TenderSelection } from './CheckoutModal';
+import { PrinterConnectModal } from './PrinterConnectModal';
 import { ScaleConnectModal } from './ScaleConnectModal';
 
 interface PosBillingViewProps {
@@ -80,6 +83,7 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
 
   const outlet = snapshot?.outlet;
   const scale = useScale();
+  const printer = usePrinter();
   const categories = snapshot?.categories ?? [];
   const products = snapshot?.products ?? [];
   const orders = snapshot?.orders ?? [];
@@ -91,6 +95,7 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
   const [heldBills, setHeldBills] = useState<HeldBillRecord[]>([]);
   const [heldDrawerOpen, setHeldDrawerOpen] = useState(false);
   const [scaleModalOpen, setScaleModalOpen] = useState(false);
+  const [printerModalOpen, setPrinterModalOpen] = useState(false);
 
   // Simple owner quick-edit mode right on the billing screen
   const [quickEditMode, setQuickEditMode] = useState(false);
@@ -399,6 +404,30 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
               )}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setPrinterModalOpen(true)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold min-h-[44px] whitespace-nowrap transition-colors ${
+              printer.isConnected
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100'
+                : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
+            }`}
+          >
+            <Printer
+              className={`w-4 h-4 shrink-0 ${
+                printer.isConnected ? 'text-emerald-700' : 'text-slate-500'
+              }`}
+              aria-hidden="true"
+            />
+            <span>
+              {printer.isConnected
+                ? printer.mode === 'bluetooth'
+                  ? 'Printer Ready'
+                  : 'Test Printer'
+                : 'Connect Printer'}
+            </span>
+          </button>
 
           {isRestaurant && (
             <input
@@ -1187,6 +1216,11 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
         <ScaleConnectModal onClose={() => setScaleModalOpen(false)} />
       )}
 
+      {/* Bluetooth / Thermal Receipt Printer Modal */}
+      {printerModalOpen && (
+        <PrinterConnectModal onClose={() => setPrinterModalOpen(false)} />
+      )}
+
       {/* Simple Add / Edit Item Modal directly inside Billing */}
       {itemModalTarget && appMode === 'owner_portal' && (
         <SimpleItemModal
@@ -1208,6 +1242,15 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
           onClose={() => setCheckoutOpen(false)}
           onOrderCompleted={(createdOrder) => {
             setCheckoutOpen(false);
+            if (outlet && printer.isConnected && printer.autoPrintEnabled) {
+              void printer.printOrderReceipt(createdOrder, outlet).then((res) => {
+                if (res.ok) {
+                  showToast('success', res.message);
+                } else {
+                  showToast('error', res.message);
+                }
+              });
+            }
             onOpenReceipt(createdOrder);
           }}
         />

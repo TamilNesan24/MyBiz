@@ -4,6 +4,7 @@ import { Order, Outlet, ReceiptWidth } from '../../types/pos';
 import { formatInr, formatQty, roundPaise } from '../../utils/currency';
 
 import { formatMyBizSubdomain, usePos } from '../../context/PosContext';
+import { usePrinter } from '../../context/PrinterContext';
 
 interface ReceiptModalProps {
   order: Order;
@@ -17,10 +18,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   onClose,
 }) => {
   const { snapshot, showToast } = usePos();
+  const printer = usePrinter();
   const [paperWidth, setPaperWidth] = useState<ReceiptWidth>(
     outlet.settings.receipt_width
   );
   const [waCopied, setWaCopied] = useState(false);
+  const wasAutoPrinted =
+    Boolean(printer.lastPrintedSlip) &&
+    printer.lastPrintedSlip?.title === `Bill ${order.order_number}`;
   const storeSubdomain = formatMyBizSubdomain(snapshot?.tenant.slug);
   const canShareWhatsApp =
     snapshot?.tenant.plan === 'premium' &&
@@ -123,8 +128,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         {/* Toolbar */}
         <div className="px-5 py-3.5 bg-slate-900 text-white rounded-t-xl flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 id="receipt-preview-title" className="text-sm font-bold">
-              Thermal Receipt Preview
+            <h2 id="receipt-preview-title" className="text-sm font-bold flex items-center gap-2">
+              <span>Thermal Receipt Preview</span>
+              {wasAutoPrinted && (
+                <span className="text-[11px] font-semibold text-emerald-400">
+                  · {printer.mode === 'bluetooth' ? 'Printed' : 'Test Printed'}
+                </span>
+              )}
             </h2>
             <p className="text-xs text-slate-300 font-mono">
               {order.order_number} · {outlet.code}
@@ -171,11 +181,27 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
             <button
               type="button"
-              onClick={() => window.print()}
+              disabled={printer.isPrinting}
+              onClick={() => {
+                if (printer.isConnected) {
+                  void printer
+                    .printOrderReceipt(order, outlet, { allowBrowserFallback: true })
+                    .then((res) => {
+                      if (res.ok) showToast('success', res.message);
+                      else showToast('error', res.message);
+                    });
+                } else {
+                  window.print();
+                }
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-brand-primary text-xs font-semibold rounded-lg min-h-[38px] whitespace-nowrap shrink-0"
             >
               <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-              Print Receipt
+              {printer.isPrinting
+                ? 'Printing...'
+                : printer.mode === 'bluetooth'
+                  ? 'Print Bluetooth'
+                  : 'Print Receipt'}
             </button>
 
             <button

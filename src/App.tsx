@@ -6,10 +6,12 @@ import { SimpleItemsView } from './components/items/SimpleItemsView';
 import { Sidebar } from './components/layout/Sidebar';
 import { PosBillingView } from './components/pos/PosBillingView';
 import { ReceiptModal } from './components/receipt/ReceiptModal';
+import { ShopsAndPlanView } from './components/shops/ShopsAndPlanView';
 import { SocialHubView } from './components/social/SocialHubView';
 import { PosTerminalShell } from './components/terminals/PosTerminalShell';
 import { ShopTerminalsAdminView } from './components/terminals/ShopTerminalsAdminView';
 import { PosProvider, usePos } from './context/PosContext';
+import { PrinterProvider } from './context/PrinterContext';
 import { ScaleProvider } from './context/ScaleContext';
 import { Order } from './types/pos';
 
@@ -105,6 +107,7 @@ const PosWorkspace: React.FC = () => {
               {activeView === 'items' && <SimpleItemsView />}
               {activeView === 'social' && <SocialHubView />}
               {activeView === 'terminals' && <ShopTerminalsAdminView />}
+              {activeView === 'shops' && <ShopsAndPlanView />}
             </>
           )}
         </main>
@@ -164,7 +167,9 @@ export default function App() {
   return (
     <PosProvider>
       <ScaleProvider>
-        <PosWorkspace />
+        <PrinterProvider>
+          <PosWorkspace />
+        </PrinterProvider>
       </ScaleProvider>
     </PosProvider>
   );
