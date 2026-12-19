@@ -1,0 +1,6 @@
+{
+  "name": "Meridian POS — Multi-Tenant Point of Sale",
+  "description": "Modular multi-tenant Point of Sale application supporting weight-based retail and restaurant outlets with strict tenant isolation, INR GST billing, split payments, thermal receipts, and shift reconciliation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

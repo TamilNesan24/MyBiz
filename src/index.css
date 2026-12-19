@@ -1,0 +1,111 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --brand-primary: #0f766e;
+  --brand-accent: #059669;
+  --brand-primary-fg: #ffffff;
+  --brand-primary-soft: color-mix(in srgb, var(--brand-primary) 10%, white);
+  --brand-primary-border: color-mix(in srgb, var(--brand-primary) 35%, transparent);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Dynamic tenant branding helpers */
+.bg-brand-primary {
+  background-color: var(--brand-primary);
+  color: var(--brand-primary-fg);
+}
+
+.bg-brand-primary:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.bg-brand-soft {
+  background-color: var(--brand-primary-soft);
+}
+
+.text-brand-primary {
+  color: var(--brand-primary);
+}
+
+.text-brand-accent {
+  color: var(--brand-accent);
+}
+
+.border-brand-primary {
+  border-color: var(--brand-primary);
+}
+
+.border-brand-soft {
+  border-color: var(--brand-primary-border);
+}
+
+.bg-brand-accent {
+  background-color: var(--brand-accent);
+}
+
+/* Thermal receipt print isolation */
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  #thermal-receipt-printable,
+  #thermal-receipt-printable * {
+    visibility: visible !important;
+  }
+
+  #thermal-receipt-printable {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  #thermal-receipt-printable[data-paper-width="58mm"] {
+    width: 58mm !important;
+    max-width: 58mm !important;
+    padding: 3mm !important;
+  }
+
+  #thermal-receipt-printable[data-paper-width="80mm"] {
+    width: 80mm !important;
+    max-width: 80mm !important;
+    padding: 4mm !important;
+  }
+}
