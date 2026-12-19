@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Banknote, CreditCard, QrCode, Split, X } from 'lucide-react';
 import { usePos } from '../../context/PosContext';
 import { Order, PaymentMode } from '../../types/pos';
@@ -12,6 +12,8 @@ interface CheckoutModalProps {
 }
 
 export type TenderSelection = 'cash' | 'upi' | 'card' | 'split';
+
+const TENDER_ORDER: TenderSelection[] = ['upi', 'cash', 'card', 'split'];
 
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   grandTotal,
@@ -31,6 +33,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   );
   const [upiReference, setUpiReference] = useState<string>('');
   const [cardReference, setCardReference] = useState<string>('');
+
+  const cashInputRef = useRef<HTMLInputElement>(null);
+  const splitCashInputRef = useRef<HTMLInputElement>(null);
+  const submitButtonRef = useRef<HTMLButtonElement>(null);
 
   const parsedCash = parseFloat(cashTendered) || 0;
   const cashChangeDue = useMemo(() => {
@@ -61,7 +67,62 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     return true;
   }, [grandTotal, isMutating, parsedCash, splitCashNum, splitRemaining, splitUpiNum, tenderMode]);
 
-  const handleConfirm = async () => {
+  // Auto-focus appropriate control when modal opens or payment mode switches
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      if (tenderMode === 'cash') {
+        cashInputRef.current?.focus();
+        cashInputRef.current?.select();
+      } else if (tenderMode === 'split') {
+        splitCashInputRef.current?.focus();
+        splitCashInputRef.current?.select();
+      } else {
+        submitButtonRef.current?.focus();
+      }
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [tenderMode]);
+
+  // Keyboard navigation: Escape cancels, ArrowLeft/Right cycles payment mode, Alt+1..4 / F1..F4 selects mode
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+
+      if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+        e.preventDefault();
+        setTenderMode(TENDER_ORDER[Number(e.key) - 1]);
+        return;
+      }
+
+      if (['F1', 'F2', 'F3', 'F4'].includes(e.key)) {
+        e.preventDefault();
+        setTenderMode(TENDER_ORDER[Number(e.key.slice(1)) - 1]);
+        return;
+      }
+
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inTextInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (!inTextInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        const idx = TENDER_ORDER.indexOf(tenderMode);
+        const nextIdx =
+          e.key === 'ArrowRight'
+            ? (idx + 1) % TENDER_ORDER.length
+            : (idx - 1 + TENDER_ORDER.length) % TENDER_ORDER.length;
+        setTenderMode(TENDER_ORDER[nextIdx]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose, tenderMode]);
+
+  const handleConfirm = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!canSubmit) return;
 
     const payments: { mode: PaymentMode; amount: number; reference?: string }[] = [];
@@ -111,7 +172,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       aria-labelledby="checkout-dialog-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-4"
     >
-      <div className="w-full max-w-lg bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden">
+      <form
+        noValidate
+        onSubmit={(e) => void handleConfirm(e)}
+        className="w-full max-w-lg bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden"
+      >
         {/* Modal Header */}
         <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
           <div>
@@ -119,7 +184,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               Collect Bill
             </h2>
             <p className="text-xs text-slate-300">
-              Choose how the customer is paying
+              Press F1–F4 to switch payment · Enter to finish
             </p>
           </div>
           <button
@@ -145,10 +210,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           <div className="grid grid-cols-4 gap-2">
             {(
               [
-                { id: 'upi', label: 'UPI', icon: <QrCode className="w-4 h-4" /> },
-                { id: 'cash', label: 'Cash', icon: <Banknote className="w-4 h-4" /> },
-                { id: 'card', label: 'Card', icon: <CreditCard className="w-4 h-4" /> },
-                { id: 'split', label: 'Cash + UPI', icon: <Split className="w-4 h-4" /> },
+                { id: 'upi', label: 'UPI', keyHint: 'F1', icon: <QrCode className="w-4 h-4" /> },
+                { id: 'cash', label: 'Cash', keyHint: 'F2', icon: <Banknote className="w-4 h-4" /> },
+                { id: 'card', label: 'Card', keyHint: 'F3', icon: <CreditCard className="w-4 h-4" /> },
+                { id: 'split', label: 'Cash + UPI', keyHint: 'F4', icon: <Split className="w-4 h-4" /> },
               ] as const
             ).map((opt) => {
               const active = tenderMode === opt.id;
@@ -157,7 +222,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => setTenderMode(opt.id)}
-                  className={`flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-lg border text-xs font-semibold transition-colors min-h-[64px] ${
+                  className={`flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-lg border text-xs font-semibold transition-colors min-h-[64px] ${
                     active
                       ? 'bg-brand-soft border-brand-primary text-brand-primary'
                       : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -165,6 +230,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 >
                   {opt.icon}
                   <span className="whitespace-nowrap">{opt.label}</span>
+                  <span className="text-[10px] font-mono opacity-60">{opt.keyHint}</span>
                 </button>
               );
             })}
@@ -178,9 +244,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   Cash Given by Customer (₹)
                 </span>
                 <input
+                  ref={cashInputRef}
                   type="number"
+                  inputMode="decimal"
                   min={0}
-                  step="1"
+                  step="any"
                   value={cashTendered}
                   onChange={(e) => setCashTendered(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-xl font-mono tabular-nums font-bold border border-slate-300 rounded-xl focus:outline-none focus:border-brand-primary"
@@ -192,7 +260,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <button
                     key={amt}
                     type="button"
-                    onClick={() => setCashTendered(String(amt))}
+                    onClick={() => {
+                      setCashTendered(String(amt));
+                      cashInputRef.current?.focus();
+                    }}
                     className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-mono tabular-nums font-bold text-slate-800 min-h-[38px]"
                   >
                     {index === 0 ? `Exact (${formatInr(amt)})` : formatInr(amt)}
@@ -255,9 +326,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <label className="block space-y-1">
                   <span className="text-xs font-medium text-slate-700">Cash Portion (₹)</span>
                   <input
+                    ref={splitCashInputRef}
                     type="number"
+                    inputMode="decimal"
                     min="0"
-                    step="1"
+                    step="any"
                     value={splitCash}
                     onChange={(e) => handleSplitCashChange(e.target.value)}
                     className="w-full px-3 py-2 text-base font-mono tabular-nums font-bold border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
@@ -268,8 +341,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <span className="text-xs font-medium text-slate-700">UPI Portion (₹)</span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
-                    step="0.01"
+                    step="any"
                     value={splitUpi}
                     onChange={(e) => setSplitUpi(e.target.value)}
                     className="w-full px-3 py-2 text-base font-mono tabular-nums font-bold border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
@@ -312,21 +386,28 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-3 px-4 rounded-lg border border-slate-300 text-slate-700 font-medium text-sm hover:bg-slate-50 min-h-[44px]"
+              className="flex-1 py-3 px-4 rounded-lg border border-slate-300 text-slate-700 font-medium text-sm hover:bg-slate-50 min-h-[46px]"
             >
-              Cancel
+              Cancel <span className="text-[11px] opacity-60 font-mono ml-1">Esc</span>
             </button>
             <button
-              type="button"
+              ref={submitButtonRef}
+              type="submit"
               disabled={!canSubmit}
-              onClick={handleConfirm}
-              className="flex-[2] py-3 px-4 rounded-lg bg-brand-primary disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-sm font-semibold min-h-[44px]"
+              className="flex-[2] py-3 px-4 rounded-lg bg-brand-primary disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-sm font-bold min-h-[46px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1"
             >
-              {isMutating ? 'Saving...' : 'Finish & Print Bill'}
+              {isMutating ? (
+                'Saving...'
+              ) : (
+                <>
+                  Finish &amp; Print Bill{' '}
+                  <span className="text-[11px] opacity-80 font-mono ml-1">↵</span>
+                </>
+              )}
             </button>
           </div>
         </div>
-      </div>
+      </form>
     </div>
   );
 };

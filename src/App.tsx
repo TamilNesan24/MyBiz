@@ -31,6 +31,7 @@ const PosWorkspace: React.FC = () => {
   } = usePos();
 
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+  const [focusSearchTick, setFocusSearchTick] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
@@ -102,7 +103,10 @@ const PosWorkspace: React.FC = () => {
           ) : (
             <>
               {activeView === 'pos' && (
-                <PosBillingView onOpenReceipt={(order) => setReceiptOrder(order)} />
+                <PosBillingView
+                  onOpenReceipt={(order) => setReceiptOrder(order)}
+                  focusSearchTick={focusSearchTick}
+                />
               )}
               {activeView === 'items' && <SimpleItemsView />}
               {activeView === 'social' && <SocialHubView />}
@@ -118,7 +122,10 @@ const PosWorkspace: React.FC = () => {
         <ReceiptModal
           order={receiptOrder}
           outlet={snapshot.outlet}
-          onClose={() => setReceiptOrder(null)}
+          onClose={() => {
+            setReceiptOrder(null);
+            setFocusSearchTick((t) => t + 1);
+          }}
         />
       )}
 

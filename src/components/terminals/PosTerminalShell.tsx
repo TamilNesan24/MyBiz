@@ -29,6 +29,7 @@ export const PosTerminalShell: React.FC = () => {
   } = usePos();
 
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+  const [focusSearchTick, setFocusSearchTick] = useState(0);
 
   if (terminalAuthStatus !== 'unlocked') {
     if (
@@ -196,7 +197,10 @@ export const PosTerminalShell: React.FC = () => {
             </div>
           </div>
         ) : (
-          <PosBillingView onOpenReceipt={(order) => setReceiptOrder(order)} />
+          <PosBillingView
+            onOpenReceipt={(order) => setReceiptOrder(order)}
+            focusSearchTick={focusSearchTick}
+          />
         )}
       </main>
 
@@ -205,7 +209,10 @@ export const PosTerminalShell: React.FC = () => {
         <ReceiptModal
           order={receiptOrder}
           outlet={snapshot.outlet}
-          onClose={() => setReceiptOrder(null)}
+          onClose={() => {
+            setReceiptOrder(null);
+            setFocusSearchTick((t) => t + 1);
+          }}
         />
       )}
     </div>

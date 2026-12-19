@@ -45,6 +45,7 @@ import { ScaleConnectModal } from './ScaleConnectModal';
 
 interface PosBillingViewProps {
   onOpenReceipt: (order: Order) => void;
+  focusSearchTick?: number;
 }
 
 interface HeldBillRecord {
@@ -60,7 +61,10 @@ interface HeldBillRecord {
   heldAt: string;
 }
 
-export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt }) => {
+export const PosBillingView: React.FC<PosBillingViewProps> = ({
+  onOpenReceipt,
+  focusSearchTick = 0,
+}) => {
   const {
     appMode,
     snapshot,
@@ -88,6 +92,7 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
   const products = snapshot?.products ?? [];
   const orders = snapshot?.orders ?? [];
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const collectButtonRef = useRef<HTMLButtonElement>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
@@ -240,6 +245,61 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
     });
   };
 
+  // Focus Search after completing & closing a receipt
+  useEffect(() => {
+    if (focusSearchTick > 0) {
+      window.setTimeout(() => searchInputRef.current?.focus(), 0);
+    }
+  }, [focusSearchTick]);
+
+  // Global billing keyboard navigation (paused while any modal is open)
+  useEffect(() => {
+    const anyModalOpen =
+      Boolean(weightPadTarget) ||
+      checkoutOpen ||
+      scaleModalOpen ||
+      printerModalOpen ||
+      Boolean(itemModalTarget);
+    if (anyModalOpen) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const canCollect = cartLines.length > 0 && cartTotals.grand_total > 0;
+
+      if ((e.key === 'F9' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) && canCollect) {
+        e.preventDefault();
+        setCheckoutOpen(true);
+        return;
+      }
+
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+      if (e.key === '/' && !inInput) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if (!inInput && ['F1', 'F2', 'F3', 'F4'].includes(e.key)) {
+        e.preventDefault();
+        const tenders: TenderSelection[] = ['upi', 'cash', 'card', 'split'];
+        setSelectedTender(tenders[Number(e.key.slice(1)) - 1]);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    cartLines.length,
+    cartTotals.grand_total,
+    checkoutOpen,
+    itemModalTarget,
+    printerModalOpen,
+    scaleModalOpen,
+    weightPadTarget,
+  ]);
+
   const handleSaveForLater = () => {
     if (!outlet || cartLines.length === 0) return;
     const label =
@@ -354,6 +414,15 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && filteredProducts.length > 0) {
+                e.preventDefault();
+                handleProductTap(filteredProducts[0]);
+              } else if (e.key === 'Escape' && searchQuery) {
+                e.preventDefault();
+                setSearchQuery('');
+              }
+            }}
             placeholder={
               outlet.outlet_id === 'outlet_hb_fruit'
                 ? 'Search tomato, apple, onion, banana...'
@@ -1021,24 +1090,22 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
                       </div>
 
                       <div className="flex items-center gap-1">
-                        {isWeightCapable && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setWeightPadTarget({
-                                product: line.product,
-                                editingExisting: true,
-                                initialQty: line.qty,
-                                initialUnit: line.unit,
-                                initialPrepNote: line.prep_note,
-                              })
-                            }
-                            className="h-8 px-2.5 inline-flex items-center gap-1 text-xs font-semibold rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
-                          >
-                            <Scale className="w-3.5 h-3.5" aria-hidden="true" />
-                            Weight
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setWeightPadTarget({
+                              product: line.product,
+                              editingExisting: true,
+                              initialQty: line.qty,
+                              initialUnit: line.unit,
+                              initialPrepNote: line.prep_note,
+                            })
+                          }
+                          className="h-8 px-2.5 inline-flex items-center gap-1 text-xs font-semibold rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
+                        >
+                          <Scale className="w-3.5 h-3.5" aria-hidden="true" />
+                          {isWeightCapable ? 'Weight' : 'Edit'}
+                        </button>
                         <button
                           type="button"
                           onClick={() => removeFromCart(line.product.product_id)}
@@ -1160,31 +1227,40 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
 
             {/* Big Unmistakable Collect Button */}
             <button
+              ref={collectButtonRef}
               type="button"
               disabled={cartLines.length === 0 || cartTotals.grand_total <= 0}
               onClick={() => setCheckoutOpen(true)}
-              className="w-full py-3.5 px-4 rounded-xl bg-brand-primary disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed font-bold text-base transition-colors min-h-[54px] flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+              className="w-full py-3.5 px-4 rounded-xl bg-brand-primary disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed font-bold text-base transition-colors min-h-[54px] flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1"
             >
               <span>Collect</span>
               <span className="font-mono tabular-nums">
                 {formatInr(cartTotals.grand_total)}
               </span>
               <span className="opacity-90 text-sm">· {tenderLabel}</span>
+              {cartLines.length > 0 && (
+                <span className="font-mono text-[11px] opacity-80 ml-1">↵</span>
+              )}
             </button>
           </div>
         </aside>
       </div>
 
       {/* Simple Quick Weight / Money Modal */}
-      {weightPadTarget && weightUnitsEnabled && (
+      {weightPadTarget && (
         <QuickWeightPadModal
           product={weightPadTarget.product}
           initialQty={weightPadTarget.initialQty}
           initialUnit={weightPadTarget.initialUnit}
           initialPrepNote={weightPadTarget.initialPrepNote}
           isEditingExisting={weightPadTarget.editingExisting}
-          onOpenScaleSettings={() => setScaleModalOpen(true)}
-          onClose={() => setWeightPadTarget(null)}
+          onClose={() => {
+            setWeightPadTarget(null);
+            window.setTimeout(() => {
+              if (cartLines.length > 0) collectButtonRef.current?.focus();
+              else searchInputRef.current?.focus();
+            }, 0);
+          }}
           onConfirm={(qty, unit, prepNote) => {
             upsertWeightCartLine(
               weightPadTarget.product,
@@ -1194,6 +1270,7 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({ onOpenReceipt })
               'replace'
             );
             setWeightPadTarget(null);
+            window.setTimeout(() => collectButtonRef.current?.focus(), 0);
           }}
         />
       )}

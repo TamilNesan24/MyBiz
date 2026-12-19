@@ -53,7 +53,7 @@ export function isWeightUnit(unit: UnitType): boolean {
  * Example: product priced per 'kg' sold in 'g' converts 500g -> 0.50 multiplier.
  */
 export function getUnitPriceMultiplier(baseUnit: UnitType, selectedUnit: UnitType): number {
-  if (baseUnit === 'kg' && selectedUnit === 'g') {
+  if (baseUnit !== 'g' && selectedUnit === 'g') {
     return 0.001;
   }
   if (baseUnit === 'g' && selectedUnit === 'kg') {

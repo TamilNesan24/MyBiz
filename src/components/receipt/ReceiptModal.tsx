@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, MessageCircle, Printer, X } from 'lucide-react';
 import { Order, Outlet, ReceiptWidth } from '../../types/pos';
 import { formatInr, formatQty, roundPaise } from '../../utils/currency';
@@ -23,9 +23,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     outlet.settings.receipt_width
   );
   const [waCopied, setWaCopied] = useState(false);
+  const [hasTriggeredPrint, setHasTriggeredPrint] = useState(false);
+  const printButtonRef = useRef<HTMLButtonElement>(null);
+  const doneButtonRef = useRef<HTMLButtonElement>(null);
   const wasAutoPrinted =
     Boolean(printer.lastPrintedSlip) &&
     printer.lastPrintedSlip?.title === `Bill ${order.order_number}`;
+  const isPrinted = wasAutoPrinted || hasTriggeredPrint;
   const storeSubdomain = formatMyBizSubdomain(snapshot?.tenant.slug);
   const canShareWhatsApp =
     snapshot?.tenant.plan === 'premium' &&
@@ -117,6 +121,60 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     window.setTimeout(() => setWaCopied(false), 2200);
   };
 
+  const handlePrint = useCallback(() => {
+    if (printer.isPrinting) return;
+    setHasTriggeredPrint(true);
+    if (printer.isConnected) {
+      void printer
+        .printOrderReceipt(order, outlet, { allowBrowserFallback: true })
+        .then((res) => {
+          if (res.ok) showToast('success', res.message);
+          else showToast('error', res.message);
+        });
+    } else {
+      window.print();
+    }
+  }, [order, outlet, printer, showToast]);
+
+  // Auto-focus primary action (Print first, or New Bill if already printed)
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      if (isPrinted) {
+        doneButtonRef.current?.focus();
+      } else {
+        printButtonRef.current?.focus();
+      }
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [isPrinted]);
+
+  // Keyboard flow: Enter prints (then closes to New Bill), P reprints, Esc closes
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      if (e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        handlePrint();
+        return;
+      }
+      if (e.key === 'Enter' && (e.target as HTMLElement | null)?.tagName !== 'BUTTON') {
+        e.preventDefault();
+        if (isPrinted) {
+          onClose();
+        } else {
+          handlePrint();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [handlePrint, isPrinted, onClose]);
+
   return (
     <div
       role="dialog"
@@ -180,28 +238,39 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             )}
 
             <button
+              ref={printButtonRef}
               type="button"
               disabled={printer.isPrinting}
-              onClick={() => {
-                if (printer.isConnected) {
-                  void printer
-                    .printOrderReceipt(order, outlet, { allowBrowserFallback: true })
-                    .then((res) => {
-                      if (res.ok) showToast('success', res.message);
-                      else showToast('error', res.message);
-                    });
-                } else {
-                  window.print();
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-brand-primary text-xs font-semibold rounded-lg min-h-[38px] whitespace-nowrap shrink-0"
+              onClick={handlePrint}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg min-h-[38px] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                isPrinted
+                  ? 'bg-slate-700 hover:bg-slate-600 text-white'
+                  : 'bg-brand-primary'
+              }`}
             >
               <Printer className="w-3.5 h-3.5" aria-hidden="true" />
               {printer.isPrinting
                 ? 'Printing...'
                 : printer.mode === 'bluetooth'
-                  ? 'Print Bluetooth'
-                  : 'Print Receipt'}
+                  ? isPrinted
+                    ? 'Reprint (P)'
+                    : 'Print Bluetooth (↵)'
+                  : isPrinted
+                    ? 'Reprint (P)'
+                    : 'Print Receipt (↵)'}
+            </button>
+
+            <button
+              ref={doneButtonRef}
+              type="button"
+              onClick={onClose}
+              className={`inline-flex items-center gap-1 px-3.5 py-2 text-xs font-semibold rounded-lg min-h-[38px] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                isPrinted
+                  ? 'bg-brand-primary'
+                  : 'border border-slate-600 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              New Bill <span className="font-mono text-[10px] opacity-80">{isPrinted ? '↵' : 'Esc'}</span>
             </button>
 
             <button
