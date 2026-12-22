@@ -9,12 +9,17 @@ import {
   OfferBroadcast,
   Order,
   OrderItem,
+  OrderReturnRecord,
+  OrderReturnType,
   Outlet,
   OutletProfile,
   OutletSettings,
   OutletSnapshot,
   OutletTerminal,
   Payment,
+  PaymentMode,
+  ReturnedItemDetail,
+  ExchangeReplacementDetail,
   Product,
   SafeTerminalStaff,
   SalesEnquiry,
@@ -52,6 +57,19 @@ export interface CreateOrderInput {
   grand_total: number;
   items: Omit<OrderItem, 'order_item_id' | 'order_id' | 'tenant_id' | 'outlet_id'>[];
   payments: Omit<Payment, 'payment_id' | 'order_id' | 'tenant_id' | 'outlet_id' | 'paid_at'>[];
+}
+
+export interface RecordOrderReturnInput {
+  scope: TenantContextScope;
+  order_id: string;
+  type: OrderReturnType;
+  processed_by_name: string;
+  reason: string;
+  payment_mode: PaymentMode;
+  returned_items: ReturnedItemDetail[];
+  return_total: number;
+  replacement_item?: ExchangeReplacementDetail;
+  net_adjustment: number;
 }
 
 export interface UpsertCustomerInput {
@@ -270,6 +288,7 @@ export interface PosRepository {
     orderId: string,
     channel: 'print' | 'whatsapp'
   ): Promise<Order>;
+  recordOrderReturn?(input: RecordOrderReturnInput): Promise<Order>;
   updateOutletConfig(input: UpdateOutletDetailsInput): Promise<Outlet>;
   saveShiftReconciliation(input: SaveReconciliationInput): Promise<ShiftReconciliation>;
   logStockEntry(input: LogStockEntryInput): Promise<StockLogEntry>;

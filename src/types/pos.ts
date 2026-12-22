@@ -291,8 +291,45 @@ export interface Order {
   printed_at?: string;
   print_count?: number;
   whatsapp_shared_at?: string;
+  returns?: OrderReturnRecord[];
   items: OrderItem[];
   payments: Payment[];
+}
+
+export type OrderReturnType = 'refund' | 'exchange';
+
+export interface ReturnedItemDetail {
+  order_item_id: string;
+  product_id: string;
+  product_name: string;
+  unit: UnitType;
+  qty: number;
+  refund_amount: number;
+}
+
+export interface ExchangeReplacementDetail {
+  product_id: string;
+  product_name: string;
+  unit: UnitType;
+  qty: number;
+  unit_price: number;
+  total_amount: number;
+}
+
+export interface OrderReturnRecord {
+  return_id: string;
+  order_id: string;
+  type: OrderReturnType;
+  return_date: string;
+  created_at: string;
+  processed_by_name: string;
+  reason: string;
+  payment_mode: PaymentMode;
+  returned_items: ReturnedItemDetail[];
+  return_total: number;
+  replacement_item?: ExchangeReplacementDetail;
+  // Positive = customer paid extra on exchange; Negative = refunded to customer
+  net_adjustment: number;
 }
 
 export interface ShiftReconciliation {

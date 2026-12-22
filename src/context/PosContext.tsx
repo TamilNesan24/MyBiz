@@ -5,6 +5,7 @@ import {
   CreateOutletForTenantInput,
   CreateSalesEnquiryInput,
   CreateTenantWithOutletInput,
+  RecordOrderReturnInput,
   SaveBotRuleInput,
   SaveProductInput,
   SaveReconciliationInput,
@@ -157,6 +158,9 @@ interface PosContextValue {
     orderId: string,
     channel: 'print' | 'whatsapp'
   ) => Promise<Order | null>;
+  recordOrderReturn: (
+    input: Omit<RecordOrderReturnInput, 'scope' | 'processed_by_name'>
+  ) => Promise<Order>;
   updateOutletConfig: (
     input: Omit<UpdateOutletDetailsInput, 'scope'>
   ) => Promise<Outlet>;
@@ -1317,6 +1321,42 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [scope]
   );
 
+  const recordOrderReturn = useCallback(
+    async (input: Omit<RecordOrderReturnInput, 'scope' | 'processed_by_name'>) => {
+      if (!posRepository.recordOrderReturn || !activeUser) {
+        throw new Error('Returns are unavailable right now.');
+      }
+      setIsMutating(true);
+      try {
+        const updated = await posRepository.recordOrderReturn({
+          ...input,
+          scope,
+          processed_by_name: activeUser.name,
+        });
+        setSnapshot((prev) =>
+          prev
+            ? {
+                ...prev,
+                orders: prev.orders.map((o) =>
+                  o.order_id === input.order_id ? updated : o
+                ),
+              }
+            : prev
+        );
+        showToast(
+          'success',
+          input.type === 'exchange'
+            ? `Exchange saved on ${updated.order_number}`
+            : `Refund saved on ${updated.order_number}`
+        );
+        return updated;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [activeUser, scope, showToast]
+  );
+
   const updateOutletConfig = useCallback(
     async (input: Omit<UpdateOutletDetailsInput, 'scope'>) => {
       setIsMutating(true);
@@ -1945,6 +1985,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     completeOrder,
     voidOrder,
     markOrderDelivered,
+    recordOrderReturn,
     updateOutletConfig,
     saveShiftReconciliation,
     logStockMovement,

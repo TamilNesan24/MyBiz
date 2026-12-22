@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { IndianRupee, RefreshCw, Scale, X } from 'lucide-react';
+import { IndianRupee, Lock, RefreshCw, Scale, X } from 'lucide-react';
 import { useScale } from '../../../context/ScaleContext';
 import { Product, UnitType } from '../../../types/pos';
 import {
@@ -45,57 +45,115 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
   const scale = useScale();
   const weightInputRef = useRef<HTMLInputElement>(null);
   const rupeeInputRef = useRef<HTMLInputElement>(null);
+  const submitButtonRef = useRef<HTMLButtonElement>(null);
 
+  const isScaleLocked = scale.isConnected;
   const isBaseWeight = isWeightUnit(product.unit);
 
-  const defaultUnit: UnitType = initialUnit
-    ? initialUnit
-    : isBaseWeight
-      ? product.unit === 'g'
-        ? 'g'
-        : 'kg'
-      : product.unit;
+  // When scale is connected, ALWAYS use machine weight unit (kg or g) — no overrides, no pre-placeholder
+  const defaultUnit: UnitType = isScaleLocked
+    ? product.unit === 'g'
+      ? 'g'
+      : 'kg'
+    : initialUnit
+      ? initialUnit
+      : isBaseWeight
+        ? product.unit === 'g'
+          ? 'g'
+          : 'kg'
+        : product.unit;
 
-  // Always start at 1 kg (or 1 unit for piece/dozen/pack items)
+  // When disconnected, start at 1 kg (or 1 unit for piece/dozen/pack items).
+  // When scale is connected, NEVER start with a pre-placeholder number.
   const defaultQty = initialQty ?? (defaultUnit === 'g' ? 1000 : 1);
 
   const [padMode, setPadMode] = useState<PadMode>('weight');
   const [selectedUnit, setSelectedUnit] = useState<UnitType>(defaultUnit);
-  const [weightInput, setWeightInput] = useState<string>(String(defaultQty));
-  const [rupeeInput, setRupeeInput] = useState<string>('100');
-  const [followLiveScale, setFollowLiveScale] = useState<boolean>(
-    isWeightUnit(defaultUnit) &&
-      scale.isConnected &&
-      scale.autoFillEnabled &&
-      !isEditingExisting
+  const [weightInput, setWeightInput] = useState<string>(
+    isScaleLocked ? '' : String(defaultQty)
   );
+  const [rupeeInput, setRupeeInput] = useState<string>('100');
+
+  // If scale connects/disconnects while modal is open, force weight mode & unit cleanly
+  useEffect(() => {
+    if (isScaleLocked) {
+      setPadMode('weight');
+      if (!isWeightUnit(selectedUnit)) {
+        setSelectedUnit(product.unit === 'g' ? 'g' : 'kg');
+      }
+    }
+  }, [isScaleLocked, product.unit, selectedUnit]);
 
   const isSelectedWeight = isWeightUnit(selectedUnit);
 
-  // Unit options: weight items toggle kg | g; non-weight items (like dozen) allow their unit + kg | g
+  // Display unit options:
+  // - Scale connected: kg | g only (converts exact machine reading, zero override)
+  // - Disconnected weight item: kg | g
+  // - Disconnected non-weight item: item unit | kg | g
   const unitOptions: UnitType[] = useMemo(() => {
-    if (isBaseWeight) return ['kg', 'g'];
+    if (isScaleLocked || isBaseWeight) return ['kg', 'g'];
     return [product.unit, 'kg', 'g'];
-  }, [isBaseWeight, product.unit]);
+  }, [isBaseWeight, isScaleLocked, product.unit]);
 
-  // Auto-focus & select input on open and whenever mode changes
+  // Auto-focus appropriate element on open / mode change / scale reading locked
   useEffect(() => {
     const id = window.setTimeout(() => {
+      if (isScaleLocked) {
+        submitButtonRef.current?.focus();
+        return;
+      }
       const target = padMode === 'weight' ? weightInputRef.current : rupeeInputRef.current;
       target?.focus();
       target?.select();
     }, 0);
     return () => window.clearTimeout(id);
-  }, [padMode]);
+  }, [isScaleLocked, padMode]);
 
-  // Escape closes the modal from anywhere inside it
+  const hasLiveMachineWeight =
+    isScaleLocked && scale.liveWeightKg !== null && scale.liveWeightKg > 0;
+  const isReadingReady = hasLiveMachineWeight && scale.isStable;
+
+  // Focus Submit button automatically as soon as live scale weight stabilizes
+  useEffect(() => {
+    if (isReadingReady) {
+      submitButtonRef.current?.focus();
+    }
+  }, [isReadingReady]);
+
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         onClose();
-      } else if (e.altKey && e.key.toLowerCase() === 'w') {
+        return;
+      }
+      if (isScaleLocked) {
+        const key = e.key.toLowerCase();
+        if (key === 'k') {
+          e.preventDefault();
+          setSelectedUnit('kg');
+        } else if (key === 'g') {
+          e.preventDefault();
+          setSelectedUnit('g');
+        } else if (e.key === 'enter' && isReadingReady) {
+          e.preventDefault();
+          const qty =
+            selectedUnit === 'g'
+              ? Math.round((scale.liveWeightKg ?? 0) * 1000)
+              : roundWeight(scale.liveWeightKg ?? 0);
+          if (qty > 0) {
+            onConfirm(
+              qty,
+              selectedUnit,
+              initialPrepNote?.trim() ? initialPrepNote.trim() : undefined
+            );
+          }
+        }
+        return;
+      }
+      if (e.altKey && e.key.toLowerCase() === 'w') {
         e.preventDefault();
         setPadMode('weight');
       } else if (e.altKey && e.key.toLowerCase() === 'm') {
@@ -105,54 +163,23 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose]);
-
-  // Sync live reading from connected weighing scale automatically when in weight units
-  useEffect(() => {
-    if (
-      !scale.isConnected ||
-      !followLiveScale ||
-      padMode !== 'weight' ||
-      !isSelectedWeight ||
-      scale.liveWeightKg === null ||
-      scale.liveWeightKg <= 0
-    ) {
-      return;
-    }
-    if (selectedUnit === 'g') {
-      setWeightInput(String(Math.round(scale.liveWeightKg * 1000)));
-    } else {
-      setWeightInput(String(roundWeight(scale.liveWeightKg)));
-    }
   }, [
-    followLiveScale,
-    isSelectedWeight,
-    padMode,
-    scale.isConnected,
+    initialPrepNote,
+    isReadingReady,
+    isScaleLocked,
+    onClose,
+    onConfirm,
     scale.liveWeightKg,
     selectedUnit,
   ]);
 
   const focusMainInput = (selectAll = false) => {
+    if (isScaleLocked) return;
     window.setTimeout(() => {
       const target = padMode === 'weight' ? weightInputRef.current : rupeeInputRef.current;
       target?.focus();
       if (selectAll) target?.select();
     }, 0);
-  };
-
-  const applyLiveScaleWeight = () => {
-    if (scale.liveWeightKg === null || scale.liveWeightKg <= 0) return;
-    setPadMode('weight');
-    const nextUnit: UnitType = isSelectedWeight ? selectedUnit : 'kg';
-    setSelectedUnit(nextUnit);
-    setFollowLiveScale(true);
-    if (nextUnit === 'g') {
-      setWeightInput(String(Math.round(scale.liveWeightKg * 1000)));
-    } else {
-      setWeightInput(String(roundWeight(scale.liveWeightKg)));
-    }
-    focusMainInput(false);
   };
 
   // Price per kg / per g based on product base price
@@ -165,6 +192,23 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
   }, [product.price_inr, product.unit]);
 
   const computed = useMemo(() => {
+    // STRICT SCALE LOCK: Always take exact reading directly from the weighing machine
+    if (isScaleLocked) {
+      const liveKg = scale.liveWeightKg !== null && scale.liveWeightKg > 0 ? scale.liveWeightKg : 0;
+      const weightGrams = Math.round(liveKg * 1000);
+      const unit: UnitType = selectedUnit === 'g' ? 'g' : 'kg';
+      const qty = unit === 'g' ? weightGrams : roundWeight(liveKg);
+      const multiplier = getUnitPriceMultiplier(product.unit, unit);
+      const totalInr = roundPaise(product.price_inr * multiplier * qty);
+      return {
+        qty,
+        unit,
+        weightKg: roundWeight(liveKg),
+        weightGrams,
+        totalInr,
+      };
+    }
+
     if (padMode === 'weight') {
       const parsed = Math.max(0, parseFloat(weightInput) || 0);
       const multiplier = getUnitPriceMultiplier(product.unit, selectedUnit);
@@ -191,7 +235,7 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
       };
     }
 
-    // Target Rupee mode ("₹100 worth")
+    // Target Rupee mode ("₹100 worth") — only available when scale is disconnected
     const targetRs = Math.max(0, parseFloat(rupeeInput) || 0);
     if (!isSelectedWeight) {
       const qtyExact = product.price_inr > 0 ? roundWeight(targetRs / product.price_inr) : 0;
@@ -225,6 +269,7 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
       totalInr: roundPaise(pricePerKg * kgExact),
     };
   }, [
+    isScaleLocked,
     isSelectedWeight,
     padMode,
     pricePerGram,
@@ -232,12 +277,13 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
     product.price_inr,
     product.unit,
     rupeeInput,
+    scale.liveWeightKg,
     selectedUnit,
     weightInput,
   ]);
 
   const handleModeSwitch = (nextMode: PadMode) => {
-    if (nextMode === padMode) return;
+    if (isScaleLocked || nextMode === padMode) return;
     if (nextMode === 'rupees') {
       if (computed.totalInr > 0) {
         setRupeeInput(String(Math.round(computed.totalInr)));
@@ -256,7 +302,7 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
   };
 
   const handlePresetWeight = (presetQty: number, presetUnit: UnitType) => {
-    setFollowLiveScale(false);
+    if (isScaleLocked) return;
     setPadMode('weight');
     setSelectedUnit(presetUnit);
     setWeightInput(String(presetQty));
@@ -264,7 +310,7 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
   };
 
   const handlePresetRupee = (rs: number) => {
-    setFollowLiveScale(false);
+    if (isScaleLocked) return;
     setPadMode('rupees');
     setRupeeInput(String(rs));
     focusMainInput(false);
@@ -275,25 +321,24 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
       focusMainInput(false);
       return;
     }
-    setFollowLiveScale(false);
-    const currentVal = parseFloat(weightInput) || 0;
-    if (selectedUnit === 'kg' && nextUnit === 'g') {
-      setWeightInput(String(Math.round(currentVal * 1000)));
-    } else if (selectedUnit === 'g' && nextUnit === 'kg') {
-      setWeightInput(String(roundWeight(currentVal / 1000)));
-    } else if (selectedUnit !== 'g' && nextUnit === 'g') {
-      setWeightInput(String(Math.round(currentVal * 1000) || 500));
-    } else if (selectedUnit === 'g' && nextUnit !== 'kg') {
-      setWeightInput(String(roundWeight(currentVal / 1000) || 1));
+    if (!isScaleLocked) {
+      const currentVal = parseFloat(weightInput) || 0;
+      if (selectedUnit === 'kg' && nextUnit === 'g') {
+        setWeightInput(String(Math.round(currentVal * 1000)));
+      } else if (selectedUnit === 'g' && nextUnit === 'kg') {
+        setWeightInput(String(roundWeight(currentVal / 1000)));
+      } else if (selectedUnit !== 'g' && nextUnit === 'g') {
+        setWeightInput(String(Math.round(currentVal * 1000) || 500));
+      } else if (selectedUnit === 'g' && nextUnit !== 'kg') {
+        setWeightInput(String(roundWeight(currentVal / 1000) || 1));
+      }
     }
     setSelectedUnit(nextUnit);
     focusMainInput(false);
   };
 
-  // Allow keyboard shortcuts directly in the quantity input:
-  // - k / g switches unit immediately
-  // - ArrowUp / ArrowDown adjusts smoothly in decimal steps
   const handleWeightInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isScaleLocked) return;
     const key = e.key.toLowerCase();
     if (key === 'k') {
       e.preventDefault();
@@ -307,7 +352,6 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
     }
     if (key === 'arrowup' || key === 'arrowdown') {
       e.preventDefault();
-      setFollowLiveScale(false);
       const current = parseFloat(weightInput) || 0;
       const step =
         selectedUnit === 'g'
@@ -327,6 +371,7 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isScaleLocked && !isReadingReady) return;
     if (computed.qty <= 0) return;
     onConfirm(
       computed.qty,
@@ -335,7 +380,9 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
     );
   };
 
-  const isValid = computed.qty > 0 && computed.totalInr > 0;
+  const isValid = isScaleLocked
+    ? isReadingReady && computed.qty > 0 && computed.totalInr > 0
+    : computed.qty > 0 && computed.totalInr > 0;
 
   return (
     <div
@@ -357,7 +404,8 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 font-mono tabular-nums">
               {formatInr(product.price_inr)} / {product.unit}
-              {!isBaseWeight && selectedUnit !== product.unit
+              {!isBaseWeight && isScaleLocked ? ' · Reading from scale (kg)' : ''}
+              {!isBaseWeight && !isScaleLocked && selectedUnit !== product.unit
                 ? ` · Billing as ${selectedUnit}`
                 : ''}
             </p>
@@ -374,215 +422,252 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4">
-          {/* Live Weighing Scale Strip (only shown when a scale is actually connected) */}
-          {scale.isConnected && (
-            <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[11px] font-semibold text-emerald-800">
-                  {scale.mode === 'serial' ? 'Live USB Scale' : 'Test Scale'} ·{' '}
-                  {scale.isStable ? 'Stable' : 'Weighing...'}
-                </div>
-                <div className="text-lg font-bold font-mono tabular-nums text-emerald-950">
-                  {(scale.liveWeightKg ?? 0).toFixed(3)} kg
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {scale.mode === 'demo' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFollowLiveScale(true);
-                      scale.simulateDemoWeight();
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-xs font-bold text-emerald-900 min-h-[34px]"
-                  >
-                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
-                    New
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={applyLiveScaleWeight}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold min-h-[34px]"
-                >
-                  {followLiveScale ? 'Live' : 'Use'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Compact Mode Switcher */}
-          <div
-            role="tablist"
-            aria-label="Entry mode"
-            className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={padMode === 'weight'}
-              onClick={() => handleModeSwitch('weight')}
-              className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 min-h-[40px] transition-colors whitespace-nowrap ${
-                padMode === 'weight'
-                  ? 'bg-brand-primary shadow-sm'
-                  : 'text-slate-700 hover:bg-white/70'
-              }`}
-            >
-              <Scale className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Weight / Qty</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={padMode === 'rupees'}
-              onClick={() => handleModeSwitch('rupees')}
-              className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 min-h-[40px] transition-colors whitespace-nowrap ${
-                padMode === 'rupees'
-                  ? 'bg-brand-primary shadow-sm'
-                  : 'text-slate-700 hover:bg-white/70'
-              }`}
-            >
-              <IndianRupee className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Money (₹)</span>
-            </button>
-          </div>
-
-          {/* Entry Input + Unit Switch + Quick Presets */}
-          {padMode === 'weight' ? (
+          {/* STRICT LIVE SCALE MODE — No manual override, no pre-placeholder */}
+          {isScaleLocked ? (
             <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <input
-                  ref={weightInputRef}
-                  type="number"
-                  inputMode="decimal"
-                  min="0"
-                  step="any"
-                  value={weightInput}
-                  onKeyDown={handleWeightInputKeyDown}
-                  onChange={(e) => {
-                    setFollowLiveScale(false);
-                    setWeightInput(e.target.value);
-                  }}
-                  aria-label="Enter weight or quantity"
-                  className="flex-1 min-w-0 px-3.5 py-2.5 text-2xl font-mono tabular-nums font-bold border-2 border-slate-300 rounded-xl focus:outline-none focus:border-brand-primary min-h-[54px]"
-                />
+              <div className="bg-emerald-50 border-2 border-emerald-300 rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                    <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {scale.mode === 'serial' ? 'Live USB Scale' : 'Test Scale'} · Locked
+                    </span>
+                  </div>
 
-                <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
-                  {unitOptions.map((unitOpt) => (
-                    <button
-                      key={unitOpt}
-                      type="button"
-                      onClick={() => handleUnitToggle(unitOpt)}
-                      className={`px-3 py-2 rounded-lg text-xs font-mono font-bold min-h-[44px] whitespace-nowrap transition-colors ${
-                        selectedUnit === unitOpt
-                          ? 'bg-brand-primary'
-                          : 'text-slate-700 hover:bg-slate-200/70'
-                      }`}
-                    >
-                      {unitOpt}
-                    </button>
-                  ))}
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-semibold text-emerald-800">
+                      {!hasLiveMachineWeight
+                        ? 'Waiting for item...'
+                        : scale.isStable
+                          ? 'Stable'
+                          : 'Stabilizing...'}
+                    </span>
+                    {scale.mode === 'demo' && (
+                      <button
+                        type="button"
+                        onClick={() => scale.simulateDemoWeight()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-[11px] font-bold text-emerald-900"
+                      >
+                        <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                        New
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-5 gap-1.5">
-                {isSelectedWeight
-                  ? WEIGHT_PRESETS.map((preset) => {
-                      const isSelected =
-                        selectedUnit === preset.unit &&
-                        parseFloat(weightInput) === preset.qty;
-                      return (
-                        <button
-                          key={preset.label}
-                          type="button"
-                          onClick={() => handlePresetWeight(preset.qty, preset.unit)}
-                          className={`py-2 px-1 rounded-lg border text-xs font-mono font-bold tabular-nums min-h-[42px] transition-colors ${
-                            isSelected
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })
-                  : COUNT_PRESETS.map((presetQty) => {
-                      const isSelected = parseFloat(weightInput) === presetQty;
-                      return (
-                        <button
-                          key={presetQty}
-                          type="button"
-                          onClick={() => handlePresetWeight(presetQty, selectedUnit)}
-                          className={`py-2 px-1 rounded-lg border text-xs font-mono font-bold tabular-nums min-h-[42px] transition-colors ${
-                            isSelected
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-                          }`}
-                        >
-                          {presetQty}
-                        </button>
-                      );
-                    })}
+                {/* Read-only live machine readout — never shows a placeholder number */}
+                <div className="flex items-center justify-between gap-3">
+                  <div
+                    aria-live="polite"
+                    className="text-3xl sm:text-4xl font-mono font-bold tabular-nums text-emerald-950"
+                  >
+                    {hasLiveMachineWeight
+                      ? selectedUnit === 'g'
+                        ? `${computed.weightGrams} g`
+                        : `${computed.weightKg.toFixed(3)} kg`
+                      : '—'}
+                  </div>
+
+                  <div className="inline-flex bg-white p-1 rounded-xl border border-emerald-200 shrink-0">
+                    {unitOptions.map((unitOpt) => (
+                      <button
+                        key={unitOpt}
+                        type="button"
+                        onClick={() => handleUnitToggle(unitOpt)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold min-h-[36px] whitespace-nowrap transition-colors ${
+                          selectedUnit === unitOpt
+                            ? 'bg-emerald-700 text-white'
+                            : 'text-emerald-900 hover:bg-emerald-50'
+                        }`}
+                      >
+                        {unitOpt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {!hasLiveMachineWeight && (
+                  <p className="text-xs font-medium text-emerald-800">
+                    Place <strong>{product.name}</strong> on the weighing machine to load its weight.
+                  </p>
+                )}
               </div>
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="relative">
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xl font-mono font-bold text-slate-500">
-                  ₹
-                </span>
-                <input
-                  ref={rupeeInputRef}
-                  type="number"
-                  inputMode="decimal"
-                  min="0"
-                  step="any"
-                  value={rupeeInput}
-                  onChange={(e) => setRupeeInput(e.target.value)}
-                  aria-label="Enter target rupee amount"
-                  className="w-full pl-9 pr-4 py-2.5 text-2xl font-mono tabular-nums font-bold border-2 border-slate-300 rounded-xl focus:outline-none focus:border-brand-primary min-h-[54px]"
-                />
+            /* MANUAL ENTRY MODE — only when weighing scale is disconnected */
+            <>
+              <div
+                role="tablist"
+                aria-label="Entry mode"
+                className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={padMode === 'weight'}
+                  onClick={() => handleModeSwitch('weight')}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 min-h-[40px] transition-colors whitespace-nowrap ${
+                    padMode === 'weight'
+                      ? 'bg-brand-primary shadow-sm'
+                      : 'text-slate-700 hover:bg-white/70'
+                  }`}
+                >
+                  <Scale className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Weight / Qty</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={padMode === 'rupees'}
+                  onClick={() => handleModeSwitch('rupees')}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 min-h-[40px] transition-colors whitespace-nowrap ${
+                    padMode === 'rupees'
+                      ? 'bg-brand-primary shadow-sm'
+                      : 'text-slate-700 hover:bg-white/70'
+                  }`}
+                >
+                  <IndianRupee className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Money (₹)</span>
+                </button>
               </div>
 
-              <div className="grid grid-cols-4 gap-1.5">
-                {RUPEE_PRESETS.map((rs) => {
-                  const isSelected = parseFloat(rupeeInput) === rs;
-                  return (
-                    <button
-                      key={rs}
-                      type="button"
-                      onClick={() => handlePresetRupee(rs)}
-                      className={`py-2 px-2 rounded-lg text-sm font-mono font-bold tabular-nums border min-h-[42px] transition-colors ${
-                        isSelected
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      ₹{rs}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+              {padMode === 'weight' ? (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={weightInputRef}
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      value={weightInput}
+                      onKeyDown={handleWeightInputKeyDown}
+                      onChange={(e) => setWeightInput(e.target.value)}
+                      aria-label="Enter weight or quantity"
+                      className="flex-1 min-w-0 px-3.5 py-2.5 text-2xl font-mono tabular-nums font-bold border-2 border-slate-300 rounded-xl focus:outline-none focus:border-brand-primary min-h-[54px]"
+                    />
+
+                    <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
+                      {unitOptions.map((unitOpt) => (
+                        <button
+                          key={unitOpt}
+                          type="button"
+                          onClick={() => handleUnitToggle(unitOpt)}
+                          className={`px-3 py-2 rounded-lg text-xs font-mono font-bold min-h-[44px] whitespace-nowrap transition-colors ${
+                            selectedUnit === unitOpt
+                              ? 'bg-brand-primary'
+                              : 'text-slate-700 hover:bg-slate-200/70'
+                          }`}
+                        >
+                          {unitOpt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {isSelectedWeight
+                      ? WEIGHT_PRESETS.map((preset) => {
+                          const isSelected =
+                            selectedUnit === preset.unit &&
+                            parseFloat(weightInput) === preset.qty;
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => handlePresetWeight(preset.qty, preset.unit)}
+                              className={`py-2 px-1 rounded-lg border text-xs font-mono font-bold tabular-nums min-h-[42px] transition-colors ${
+                                isSelected
+                                  ? 'bg-slate-900 text-white border-slate-900'
+                                  : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })
+                      : COUNT_PRESETS.map((presetQty) => {
+                          const isSelected = parseFloat(weightInput) === presetQty;
+                          return (
+                            <button
+                              key={presetQty}
+                              type="button"
+                              onClick={() => handlePresetWeight(presetQty, selectedUnit)}
+                              className={`py-2 px-1 rounded-lg border text-xs font-mono font-bold tabular-nums min-h-[42px] transition-colors ${
+                                isSelected
+                                  ? 'bg-slate-900 text-white border-slate-900'
+                                  : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {presetQty}
+                            </button>
+                          );
+                        })}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xl font-mono font-bold text-slate-500">
+                      ₹
+                    </span>
+                    <input
+                      ref={rupeeInputRef}
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      value={rupeeInput}
+                      onChange={(e) => setRupeeInput(e.target.value)}
+                      aria-label="Enter target rupee amount"
+                      className="w-full pl-9 pr-4 py-2.5 text-2xl font-mono tabular-nums font-bold border-2 border-slate-300 rounded-xl focus:outline-none focus:border-brand-primary min-h-[54px]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {RUPEE_PRESETS.map((rs) => {
+                      const isSelected = parseFloat(rupeeInput) === rs;
+                      return (
+                        <button
+                          key={rs}
+                          type="button"
+                          onClick={() => handlePresetRupee(rs)}
+                          className={`py-2 px-2 rounded-lg text-sm font-mono font-bold tabular-nums border min-h-[42px] transition-colors ${
+                            isSelected
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          ₹{rs}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
           {/* Clean Live Summary Bar */}
           <div className="bg-brand-soft border border-brand-soft rounded-xl px-4 py-3 flex items-center justify-between gap-3">
             <div>
               <div className="text-[11px] font-medium text-slate-600">
-                {isSelectedWeight ? 'Weight' : 'Quantity'}
+                {isScaleLocked || isSelectedWeight ? 'Weight' : 'Quantity'}
               </div>
               <div className="text-sm font-mono font-bold tabular-nums text-slate-900">
-                {isSelectedWeight
-                  ? `${computed.weightKg} kg (${computed.weightGrams}g)`
-                  : `${computed.qty} ${computed.unit}`}
+                {isScaleLocked
+                  ? hasLiveMachineWeight
+                    ? `${computed.weightKg.toFixed(3)} kg (${computed.weightGrams}g)`
+                    : '—'
+                  : isSelectedWeight
+                    ? `${computed.weightKg} kg (${computed.weightGrams}g)`
+                    : `${computed.qty} ${computed.unit}`}
               </div>
             </div>
             <div className="text-right">
               <div className="text-[11px] font-medium text-slate-600">Total</div>
               <div className="text-xl font-mono font-bold tabular-nums text-brand-primary">
-                {formatInr(computed.totalInr)}
+                {isScaleLocked && !hasLiveMachineWeight ? '—' : formatInr(computed.totalInr)}
               </div>
             </div>
           </div>
@@ -597,12 +682,19 @@ export const QuickWeightPadModal: React.FC<QuickWeightPadModalProps> = ({
               Cancel <span className="text-[11px] opacity-60 font-mono ml-1">Esc</span>
             </button>
             <button
+              ref={submitButtonRef}
               type="submit"
               disabled={!isValid}
-              className="flex-[2] py-3 px-4 rounded-xl bg-brand-primary disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-sm font-bold min-h-[48px]"
+              className="flex-[2] py-3 px-4 rounded-xl bg-brand-primary disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-sm font-bold min-h-[48px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1"
             >
-              {isEditingExisting ? 'Update Item' : 'Add to Bill'}{' '}
-              <span className="text-[11px] opacity-80 font-mono ml-1">↵</span>
+              {isScaleLocked && !hasLiveMachineWeight
+                ? 'Waiting for Scale...'
+                : isScaleLocked && !scale.isStable
+                  ? 'Stabilizing Weight...'
+                  : isEditingExisting
+                    ? 'Update from Scale'
+                    : 'Add to Bill'}{' '}
+              {isValid && <span className="text-[11px] opacity-80 font-mono ml-1">↵</span>}
             </button>
           </div>
         </div>

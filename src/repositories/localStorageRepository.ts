@@ -34,6 +34,7 @@ import {
   LogStockEntryInput,
   PosRepository,
   RecordKhataInput,
+  RecordOrderReturnInput,
   RequestDeviceWhitelistInput,
   SaveBotRuleInput,
   SaveCategoryInput,
@@ -704,6 +705,66 @@ export class LocalStoragePosRepository implements PosRepository {
     } else {
       order.whatsapp_shared_at = now;
     }
+    this.writeDb(db);
+    return order;
+  }
+
+  async recordOrderReturn(input: RecordOrderReturnInput): Promise<Order> {
+    await delay(30);
+    const db = this.readDb();
+    const order = db.orders.find((o) => o.order_id === input.order_id);
+    if (!order) {
+      throw new Error('Bill not found.');
+    }
+    assertScopeMatch(order, input.scope, 'Order');
+    if (order.status !== 'completed') {
+      throw new Error('Cancelled bills cannot be refunded or exchanged.');
+    }
+
+    const elapsedMs = Date.now() - new Date(order.created_at).getTime();
+    if (elapsedMs > 24 * 60 * 60 * 1000) {
+      throw new Error('The 24-hour refund/exchange window has closed for this bill.');
+    }
+
+    const existingReturns = order.returns ?? [];
+    for (const ret of input.returned_items) {
+      const origLine = order.items.find((i) => i.order_item_id === ret.order_item_id);
+      if (!origLine) {
+        throw new Error(`Item "${ret.product_name}" was not found on this bill.`);
+      }
+      const alreadyReturned = existingReturns.reduce((sum, r) => {
+        const match = r.returned_items.find(
+          (ri) => ri.order_item_id === ret.order_item_id
+        );
+        return sum + (match ? match.qty : 0);
+      }, 0);
+      if (ret.qty <= 0 || ret.qty > Number((origLine.qty - alreadyReturned).toFixed(3)) + 0.0001) {
+        throw new Error(`Invalid return quantity for ${ret.product_name}.`);
+      }
+    }
+
+    const now = new Date();
+    const returnDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(now.getDate()).padStart(2, '0')}`;
+
+    const record = {
+      return_id: generateId('ret'),
+      order_id: order.order_id,
+      type: input.type,
+      return_date: returnDate,
+      created_at: now.toISOString(),
+      processed_by_name: input.processed_by_name,
+      reason: input.reason.trim() || (input.type === 'exchange' ? 'Exchange' : 'Refund'),
+      payment_mode: input.payment_mode,
+      returned_items: input.returned_items,
+      return_total: input.return_total,
+      replacement_item: input.replacement_item,
+      net_adjustment: input.net_adjustment,
+    };
+
+    order.returns = [...existingReturns, record];
     this.writeDb(db);
     return order;
   }

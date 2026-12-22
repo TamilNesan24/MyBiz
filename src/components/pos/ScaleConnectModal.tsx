@@ -22,8 +22,6 @@ export const ScaleConnectModal: React.FC<ScaleConnectModalProps> = ({ onClose })
     isConnected,
     baudRate,
     setBaudRate,
-    autoFillEnabled,
-    setAutoFillEnabled,
     liveWeightKg,
     isStable,
     error,
@@ -91,11 +89,19 @@ export const ScaleConnectModal: React.FC<ScaleConnectModalProps> = ({ onClose })
 
               <div className="text-center py-2">
                 <div className="text-4xl font-bold font-mono tabular-nums text-slate-900">
-                  {(liveWeightKg ?? 0).toFixed(3)}{' '}
-                  <span className="text-lg font-sans font-semibold text-slate-500">kg</span>
+                  {liveWeightKg !== null ? (
+                    <>
+                      {liveWeightKg.toFixed(3)}{' '}
+                      <span className="text-lg font-sans font-semibold text-slate-500">kg</span>
+                    </>
+                  ) : (
+                    '—'
+                  )}
                 </div>
                 <div className="text-xs text-slate-500 mt-1">
-                  {Math.round((liveWeightKg ?? 0) * 1000)} grams
+                  {liveWeightKg !== null
+                    ? `${Math.round(liveWeightKg * 1000)} grams`
+                    : 'Waiting for first reading from scale...'}
                 </div>
               </div>
 
@@ -127,17 +133,9 @@ export const ScaleConnectModal: React.FC<ScaleConnectModalProps> = ({ onClose })
                 </div>
               )}
 
-              <label className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200 cursor-pointer">
-                <span className="text-xs font-semibold text-slate-700">
-                  Auto-fill weight when adding items
-                </span>
-                <input
-                  type="checkbox"
-                  checked={autoFillEnabled}
-                  onChange={(e) => setAutoFillEnabled(e.target.checked)}
-                  className="w-4 h-4 accent-[#15803D]"
-                />
-              </label>
+              <div className="pt-2 border-t border-slate-200 text-xs font-medium text-emerald-800">
+                Locked mode active: weights are taken strictly from the machine with no manual override.
+              </div>
             </div>
           ) : (
             <div className="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-4 text-center space-y-1">

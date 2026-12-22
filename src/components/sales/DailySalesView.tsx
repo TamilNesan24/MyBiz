@@ -8,6 +8,7 @@ import {
   MessageCircle,
   Printer,
   ReceiptText,
+  RotateCcw,
   Search,
   ShoppingBag,
   TrendingUp,
@@ -16,6 +17,7 @@ import {
 import { usePos } from '../../context/PosContext';
 import { Order } from '../../types/pos';
 import { formatInr, formatQty, roundPaise } from '../../utils/currency';
+import { ReturnExchangeModal } from './ReturnExchangeModal';
 
 interface DailySalesViewProps {
   onOpenReceipt: (order: Order) => void;
@@ -65,6 +67,7 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
   const [searchQuery, setSearchQuery] = useState('');
   const [voidTarget, setVoidTarget] = useState<Order | null>(null);
   const [voidReason, setVoidReason] = useState('Customer cancelled');
+  const [returnTarget, setReturnTarget] = useState<Order | null>(null);
 
   // Dates that already have saved bills, sorted newest first
   const dateSummaries = useMemo(() => {
@@ -107,14 +110,15 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
   const analytics = useMemo(() => {
     const completed = scopedOrders.filter((o) => o.status === 'completed');
     const cancelledCount = scopedOrders.length - completed.length;
-    const totalSales = roundPaise(completed.reduce((s, o) => s + o.grand_total, 0));
-    const avgBill = completed.length > 0 ? roundPaise(totalSales / completed.length) : 0;
+    const grossSales = roundPaise(completed.reduce((s, o) => s + o.grand_total, 0));
 
     let cashTotal = 0;
     let upiTotal = 0;
     let cardTotal = 0;
     let printedCount = 0;
     let whatsappCount = 0;
+    let returnAdjustTotal = 0;
+    let returnCount = 0;
 
     const itemMap = new Map<
       string,
@@ -151,6 +155,22 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
       }
     }
 
+    // Apply refund/exchange adjustments on the date each return was processed
+    for (const o of orders) {
+      if (!o.returns?.length) continue;
+      for (const r of o.returns) {
+        if (!viewAllDates && r.return_date !== selectedDate) continue;
+        returnCount += 1;
+        returnAdjustTotal = roundPaise(returnAdjustTotal + r.net_adjustment);
+        if (r.payment_mode === 'cash') cashTotal = roundPaise(cashTotal + r.net_adjustment);
+        else if (r.payment_mode === 'upi') upiTotal = roundPaise(upiTotal + r.net_adjustment);
+        else if (r.payment_mode === 'card') cardTotal = roundPaise(cardTotal + r.net_adjustment);
+      }
+    }
+
+    const totalSales = roundPaise(Math.max(0, grossSales + returnAdjustTotal));
+    const avgBill = completed.length > 0 ? roundPaise(totalSales / completed.length) : 0;
+
     const topItems = Array.from(itemMap.values())
       .sort((a, b) => b.revenue - a.revenue)
       .slice(0, 8);
@@ -159,6 +179,9 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
       completedCount: completed.length,
       cancelledCount,
       totalSales,
+      grossSales,
+      returnAdjustTotal,
+      returnCount,
       avgBill,
       cashTotal,
       upiTotal,
@@ -167,7 +190,7 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
       whatsappCount,
       topItems,
     };
-  }, [scopedOrders]);
+  }, [orders, scopedOrders, selectedDate, viewAllDates]);
 
   const handleExportCsv = () => {
     const headers = [
@@ -180,6 +203,7 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
       'Payment Modes',
       'Printed',
       'WhatsApp',
+      'Returns/Exchanges',
       'Total INR',
     ];
     const rows = filteredOrders.map((o) => {
@@ -192,6 +216,9 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
         .map((i) => `${i.product_name} (${formatQty(i.qty, i.unit)})`)
         .join('; ');
       const pays = o.payments.map((p) => `${p.mode.toUpperCase()}:${p.amount}`).join(' + ');
+      const returnsSummary = (o.returns ?? [])
+        .map((r) => `${r.type.toUpperCase()} (${r.net_adjustment >= 0 ? '+' : ''}${r.net_adjustment})`)
+        .join('; ');
       return [
         dk,
         time,
@@ -202,6 +229,7 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
         pays,
         o.printed_at ? 'Yes' : 'No',
         o.whatsapp_shared_at ? 'Yes' : 'No',
+        returnsSummary,
         o.grand_total.toFixed(2),
       ]
         .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
@@ -386,6 +414,12 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
           </div>
           <div className="text-xs text-slate-500 font-mono tabular-nums">
             Avg bill: {formatInr(analytics.avgBill)}
+            {analytics.returnCount > 0 && (
+              <span className="ml-2 text-amber-700 font-semibold">
+                · Adj: {analytics.returnAdjustTotal >= 0 ? '+' : ''}
+                {formatInr(analytics.returnAdjustTotal)}
+              </span>
+            )}
           </div>
         </div>
 
@@ -551,6 +585,19 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
                 });
                 const payLabel = order.payments.map((p) => p.mode.toUpperCase()).join(' + ');
                 const isVoided = order.status === 'voided';
+                const within24h =
+                  Date.now() - new Date(order.created_at).getTime() <= 24 * 60 * 60 * 1000;
+                const orderReturns = order.returns ?? [];
+                const hasAnyReturn = orderReturns.length > 0;
+                const hasRemainingReturnable = order.items.some((item) => {
+                  const retQty = orderReturns.reduce((s, r) => {
+                    const hit = r.returned_items.find((ri) => ri.order_item_id === item.order_item_id);
+                    return s + (hit ? hit.qty : 0);
+                  }, 0);
+                  return item.qty - retQty > 0.0005;
+                });
+                const canReturnOrExchange =
+                  !isVoided && within24h && hasRemainingReturnable;
                 return (
                   <div
                     key={order.order_id}
@@ -582,6 +629,14 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
                             WhatsApp
                           </span>
                         )}
+                        {hasAnyReturn && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md">
+                            <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                            {orderReturns.some((r) => r.type === 'exchange')
+                              ? 'Exchanged'
+                              : 'Refunded'}
+                          </span>
+                        )}
                         {isVoided && (
                           <span className="text-[11px] font-bold text-red-700 bg-red-50 px-2 py-0.5 rounded-md">
                             Cancelled
@@ -609,6 +664,17 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
                       >
                         {formatInr(order.grand_total)}
                       </div>
+
+                      {canReturnOrExchange && (
+                        <button
+                          type="button"
+                          onClick={() => setReturnTarget(order)}
+                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-900 min-h-[38px]"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          Return
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -683,6 +749,18 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
             </div>
           </form>
         </div>
+      )}
+
+      {/* 24-Hour Return / Exchange Modal */}
+      {returnTarget && (
+        <ReturnExchangeModal
+          order={returnTarget}
+          onClose={() => setReturnTarget(null)}
+          onCompleted={(updated) => {
+            setReturnTarget(null);
+            onOpenReceipt(updated);
+          }}
+        />
       )}
     </div>
   );

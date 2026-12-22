@@ -169,8 +169,9 @@ export const ScaleProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         portRef.current = port;
         keepReadingRef.current = true;
         setMode('serial');
-        setLiveWeightKg(0);
-        setIsStable(true);
+        setLiveWeightKg(null);
+        setIsStable(false);
+        setLastRawLine(null);
 
         if (!port.readable) {
           throw new Error('This scale port opened without a readable data stream.');
@@ -251,7 +252,7 @@ export const ScaleProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     isConnected: mode !== 'disconnected',
     baudRate,
     setBaudRate,
-    autoFillEnabled,
+    autoFillEnabled: mode !== 'disconnected' ? true : autoFillEnabled,
     setAutoFillEnabled,
     liveWeightKg,
     isStable,

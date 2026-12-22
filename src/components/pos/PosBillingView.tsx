@@ -7,6 +7,7 @@ import {
   Check,
   CreditCard,
   Flame,
+  Lock,
   Minus,
   Pause,
   Pencil,
@@ -669,7 +670,9 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({
               />
               {scale.isConnected ? (
                 <span className="font-mono tabular-nums">
-                  {(scale.liveWeightKg ?? 0).toFixed(3)} kg
+                  {scale.liveWeightKg !== null
+                    ? `${scale.liveWeightKg.toFixed(3)} kg`
+                    : 'Scale Ready'}
                 </span>
               ) : (
                 <span>Connect Scale</span>
@@ -1224,31 +1227,38 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-3 shrink-0">
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateCartLineQty(line.product.product_id, line.qty - qtyStep)
-                          }
-                          aria-label={`Less ${line.product.name}`}
-                          className="w-9 h-9 flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800"
-                        >
-                          <Minus className="w-4 h-4" />
-                        </button>
-                        <span className="min-w-[54px] text-center text-xs font-bold font-mono tabular-nums text-slate-900">
+                      {scale.isConnected ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 h-9 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-mono font-bold tabular-nums text-emerald-900">
+                          <Lock className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
                           {formatQty(line.qty, line.unit)}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateCartLineQty(line.product.product_id, line.qty + qtyStep)
-                          }
-                          aria-label={`More ${line.product.name}`}
-                          className="w-9 h-9 flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800"
-                        >
-                          <Plus className="w-4 h-4" />
-                        </button>
-                      </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCartLineQty(line.product.product_id, line.qty - qtyStep)
+                            }
+                            aria-label={`Less ${line.product.name}`}
+                            className="w-9 h-9 flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800"
+                          >
+                            <Minus className="w-4 h-4" />
+                          </button>
+                          <span className="min-w-[54px] text-center text-xs font-bold font-mono tabular-nums text-slate-900">
+                            {formatQty(line.qty, line.unit)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCartLineQty(line.product.product_id, line.qty + qtyStep)
+                            }
+                            aria-label={`More ${line.product.name}`}
+                            className="w-9 h-9 flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
 
                       <button
                         type="button"
@@ -1256,15 +1266,15 @@ export const PosBillingView: React.FC<PosBillingViewProps> = ({
                           setWeightPadTarget({
                             product: line.product,
                             editingExisting: true,
-                            initialQty: line.qty,
-                            initialUnit: line.unit,
+                            initialQty: scale.isConnected ? undefined : line.qty,
+                            initialUnit: scale.isConnected ? undefined : line.unit,
                             initialPrepNote: line.prep_note,
                           })
                         }
                         className="h-9 px-2.5 inline-flex items-center gap-1 text-xs font-semibold rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
                       >
                         <Scale className="w-3.5 h-3.5" aria-hidden="true" />
-                        {isWeightCapable ? 'Weight' : 'Edit'}
+                        {scale.isConnected ? 'Re-weigh' : isWeightCapable ? 'Weight' : 'Edit'}
                       </button>
 
                       <div className="min-w-[82px] text-right text-base font-bold font-mono tabular-nums text-slate-900">

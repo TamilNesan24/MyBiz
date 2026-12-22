@@ -91,6 +91,23 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         : '',
       `*TOTAL: ${formatInr(order.grand_total)}*`,
       `Paid via: ${paySummary}`,
+      ...(order.returns ?? []).map((r) => {
+        const retItems = r.returned_items
+          .map((ri) => `${ri.product_name} (${formatQty(ri.qty, ri.unit)})`)
+          .join(', ');
+        const adj =
+          r.net_adjustment > 0
+            ? `Extra paid ${formatInr(r.net_adjustment)}`
+            : `Refunded ${formatInr(Math.abs(r.net_adjustment))}`;
+        return `${r.type.toUpperCase()}: ${retItems}${
+          r.replacement_item
+            ? ` -> ${r.replacement_item.product_name} (${formatQty(
+                r.replacement_item.qty,
+                r.replacement_item.unit
+              )})`
+            : ''
+        } | ${adj}`;
+      }),
       outlet.settings.receipt_footer_note || 'Thank you for shopping with us!',
       `Powered by MyBiz (${storeSubdomain})`,
     ].filter(Boolean);
@@ -489,6 +506,42 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 </div>
               ))}
             </div>
+
+            {/* Refund / Exchange Log (if any) */}
+            {(order.returns?.length ?? 0) > 0 && (
+              <div className="py-2 border-b border-dashed border-slate-400 space-y-1.5 text-[10px]">
+                <div className="font-bold">REFUND / EXCHANGE</div>
+                {(order.returns ?? []).map((r) => (
+                  <div key={r.return_id} className="space-y-0.5">
+                    <div className="flex justify-between font-semibold">
+                      <span className="uppercase">
+                        {r.type} ({r.return_date})
+                      </span>
+                      <span className="tabular-nums">
+                        {r.net_adjustment > 0
+                          ? `+${formatInr(r.net_adjustment)}`
+                          : `-${formatInr(Math.abs(r.net_adjustment))}`}
+                      </span>
+                    </div>
+                    <div className="text-slate-700">
+                      Ret:{' '}
+                      {r.returned_items
+                        .map((ri) => `${ri.product_name} (${formatQty(ri.qty, ri.unit)})`)
+                        .join(', ')}
+                    </div>
+                    {r.replacement_item && (
+                      <div className="text-slate-700">
+                        New: {r.replacement_item.product_name} (
+                        {formatQty(r.replacement_item.qty, r.replacement_item.unit)})
+                      </div>
+                    )}
+                    <div className="text-slate-600 uppercase">
+                      {r.reason} · {r.payment_mode}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Footer */}
             <div className="pt-2.5 text-center text-[10px] text-slate-700 space-y-1">
