@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, MessageCircle, Printer, X } from 'lucide-react';
 import { Order, Outlet, ReceiptWidth } from '../../types/pos';
-import { formatInr, formatQty, roundPaise } from '../../utils/currency';
+import { formatInr, formatQty, getOrderNetTotal, roundPaise } from '../../utils/currency';
 
 import { formatMyBizSubdomain, usePos } from '../../context/PosContext';
 import { usePrinter } from '../../context/PrinterContext';
@@ -33,6 +33,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const isPrinted = wasAutoPrinted || hasTriggeredPrint || Boolean(order.printed_at);
   const saleDateLabel = order.sale_date || order.created_at.slice(0, 10);
   const storeSubdomain = formatMyBizSubdomain(snapshot?.tenant.slug);
+  const hasReturns = (order.returns?.length ?? 0) > 0;
+  const netTotal = getOrderNetTotal(order);
 
   const taxSlabs = useMemo(() => {
     const map = new Map<
@@ -89,7 +91,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       order.cgst_total + order.sgst_total > 0
         ? `GST (CGST+SGST): ${formatInr(roundPaise(order.cgst_total + order.sgst_total))}`
         : '',
-      `*TOTAL: ${formatInr(order.grand_total)}*`,
+      hasReturns
+        ? `Original Total: ${formatInr(order.grand_total)}`
+        : `*TOTAL: ${formatInr(order.grand_total)}*`,
       `Paid via: ${paySummary}`,
       ...(order.returns ?? []).map((r) => {
         const retItems = r.returned_items
@@ -108,6 +112,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             : ''
         } | ${adj}`;
       }),
+      hasReturns ? `*NET TOTAL: ${formatInr(netTotal)}*` : '',
       outlet.settings.receipt_footer_note || 'Thank you for shopping with us!',
       `Powered by MyBiz (${storeSubdomain})`,
     ].filter(Boolean);
@@ -136,7 +141,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         : `WhatsApp bill ${order.order_number} copied & saved to ${saleDateLabel}`
     );
     window.setTimeout(() => setWaCopied(false), 2200);
-  }, [formattedTime, markOrderDelivered, order, outlet, saleDateLabel, showToast, storeSubdomain]);
+  }, [formattedTime, hasReturns, markOrderDelivered, netTotal, order, outlet, saleDateLabel, showToast, storeSubdomain]);
 
   const handlePrint = useCallback(() => {
     if (printer.isPrinting) return;
@@ -508,7 +513,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
 
             {/* Refund / Exchange Log (if any) */}
-            {(order.returns?.length ?? 0) > 0 && (
+            {hasReturns && (
               <div className="py-2 border-b border-dashed border-slate-400 space-y-1.5 text-[10px]">
                 <div className="font-bold">REFUND / EXCHANGE</div>
                 {(order.returns ?? []).map((r) => (
@@ -540,6 +545,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                     </div>
                   </div>
                 ))}
+                <div
+                  className={`flex justify-between font-bold pt-1 border-t border-slate-400 tabular-nums ${
+                    paperWidth === '58mm' ? 'text-xs' : 'text-sm'
+                  }`}
+                >
+                  <span>NET TOTAL</span>
+                  <span>{formatInr(netTotal)}</span>
+                </div>
               </div>
             )}
 

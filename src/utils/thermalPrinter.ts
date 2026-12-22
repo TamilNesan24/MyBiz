@@ -1,5 +1,5 @@
 import { Order, Outlet, ReceiptWidth } from '../types/pos';
-import { formatQty, roundPaise } from './currency';
+import { formatQty, getOrderNetTotal, roundPaise } from './currency';
 
 export const COMMON_PRINTER_SERVICES = [
   '000018f0-0000-1000-8000-00805f9b34fb',
@@ -195,6 +195,21 @@ export function buildPlainTextReceipt(
     lines.push(padTwoColumns(`Paid (${pay.mode.toUpperCase()})`, formatMoneyPlain(pay.amount), width));
   }
 
+  if (order.returns?.length) {
+    lines.push(divider);
+    for (const r of order.returns) {
+      const sign = r.net_adjustment > 0 ? '+' : '-';
+      lines.push(
+        padTwoColumns(
+          `${r.type.toUpperCase()} (${r.return_date})`,
+          `${sign}${formatMoneyPlain(Math.abs(r.net_adjustment))}`,
+          width
+        )
+      );
+    }
+    lines.push(padTwoColumns('NET TOTAL', formatMoneyPlain(getOrderNetTotal(order)), width));
+  }
+
   lines.push('');
   const footer = outlet.settings.receipt_footer_note || 'Thank you for shopping with us!';
   for (const line of wrapText(footer, width)) {
@@ -222,7 +237,7 @@ function encodeEscPosLines(lines: string[], boldHeaderLines = 1): Uint8Array {
 
   lines.forEach((line, idx) => {
     const isHeader = idx < boldHeaderLines;
-    const isTotal = /^TOTAL\s+Rs\./.test(line.trim());
+    const isTotal = /^(NET\s+)?TOTAL\s+Rs\./.test(line.trim());
 
     if (isHeader || isTotal) {
       // Bold ON (ESC E 1)

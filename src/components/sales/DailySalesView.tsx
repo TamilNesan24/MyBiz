@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { usePos } from '../../context/PosContext';
 import { Order } from '../../types/pos';
-import { formatInr, formatQty, roundPaise } from '../../utils/currency';
+import { formatInr, formatQty, getOrderNetTotal, roundPaise } from '../../utils/currency';
 import { ReturnExchangeModal } from './ReturnExchangeModal';
 
 interface DailySalesViewProps {
@@ -73,16 +73,26 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
   const dateSummaries = useMemo(() => {
     const map = new Map<string, { count: number; total: number }>();
     for (const o of orders) {
+      if (o.status !== 'completed') continue;
       const dk = getOrderDateKey(o);
-      if (!dk) continue;
-      const cur = map.get(dk) ?? { count: 0, total: 0 };
-      if (o.status === 'completed') {
+      if (dk) {
+        const cur = map.get(dk) ?? { count: 0, total: 0 };
         cur.count += 1;
         cur.total = roundPaise(cur.total + o.grand_total);
+        map.set(dk, cur);
       }
-      map.set(dk, cur);
+      if (o.returns?.length) {
+        for (const r of o.returns) {
+          const rdk = r.return_date || dk;
+          if (!rdk) continue;
+          const rcur = map.get(rdk) ?? { count: 0, total: 0 };
+          rcur.total = roundPaise(rcur.total + r.net_adjustment);
+          map.set(rdk, rcur);
+        }
+      }
     }
     return Array.from(map.entries())
+      .map(([dk, s]) => [dk, { count: s.count, total: roundPaise(Math.max(0, s.total)) }] as const)
       .sort((a, b) => b[0].localeCompare(a[0]))
       .slice(0, 7);
   }, [orders]);
@@ -157,7 +167,7 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
 
     // Apply refund/exchange adjustments on the date each return was processed
     for (const o of orders) {
-      if (!o.returns?.length) continue;
+      if (o.status !== 'completed' || !o.returns?.length) continue;
       for (const r of o.returns) {
         if (!viewAllDates && r.return_date !== selectedDate) continue;
         returnCount += 1;
@@ -204,7 +214,8 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
       'Printed',
       'WhatsApp',
       'Returns/Exchanges',
-      'Total INR',
+      'Original Total INR',
+      'Net Total INR',
     ];
     const rows = filteredOrders.map((o) => {
       const dk = getOrderDateKey(o);
@@ -219,6 +230,7 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
       const returnsSummary = (o.returns ?? [])
         .map((r) => `${r.type.toUpperCase()} (${r.net_adjustment >= 0 ? '+' : ''}${r.net_adjustment})`)
         .join('; ');
+      const netTotal = getOrderNetTotal(o);
       return [
         dk,
         time,
@@ -231,6 +243,7 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
         o.whatsapp_shared_at ? 'Yes' : 'No',
         returnsSummary,
         o.grand_total.toFixed(2),
+        netTotal.toFixed(2),
       ]
         .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
         .join(',');
@@ -589,6 +602,8 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
                   Date.now() - new Date(order.created_at).getTime() <= 24 * 60 * 60 * 1000;
                 const orderReturns = order.returns ?? [];
                 const hasAnyReturn = orderReturns.length > 0;
+                const netTotal = getOrderNetTotal(order);
+                const isFullyRefunded = hasAnyReturn && netTotal <= 0;
                 const hasRemainingReturnable = order.items.some((item) => {
                   const retQty = orderReturns.reduce((s, r) => {
                     const hit = r.returned_items.find((ri) => ri.order_item_id === item.order_item_id);
@@ -632,9 +647,11 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
                         {hasAnyReturn && (
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md">
                             <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                            {orderReturns.some((r) => r.type === 'exchange')
-                              ? 'Exchanged'
-                              : 'Refunded'}
+                            {isFullyRefunded
+                              ? 'Fully Refunded'
+                              : orderReturns.some((r) => r.type === 'exchange')
+                                ? 'Exchanged'
+                                : 'Refunded'}
                           </span>
                         )}
                         {isVoided && (
@@ -657,12 +674,19 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <div
-                        className={`text-base font-bold font-mono tabular-nums mr-1 ${
-                          isVoided ? 'line-through text-slate-400' : 'text-slate-900'
-                        }`}
-                      >
-                        {formatInr(order.grand_total)}
+                      <div className="text-right mr-1">
+                        <div
+                          className={`text-base font-bold font-mono tabular-nums ${
+                            isVoided ? 'line-through text-slate-400' : 'text-slate-900'
+                          }`}
+                        >
+                          {formatInr(hasAnyReturn ? netTotal : order.grand_total)}
+                        </div>
+                        {hasAnyReturn && !isVoided && (
+                          <div className="text-[11px] font-mono tabular-nums text-slate-400 line-through">
+                            Was {formatInr(order.grand_total)}
+                          </div>
+                        )}
                       </div>
 
                       {canReturnOrExchange && (
@@ -720,7 +744,7 @@ export const DailySalesView: React.FC<DailySalesViewProps> = ({ onOpenReceipt })
                 Cancel bill {voidTarget.order_number}?
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                This removes {formatInr(voidTarget.grand_total)} from daily sales totals while keeping the record.
+                This removes {formatInr(getOrderNetTotal(voidTarget))} from daily sales totals while keeping the record.
               </p>
             </div>
             <label className="block space-y-1">

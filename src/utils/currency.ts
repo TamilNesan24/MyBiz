@@ -198,3 +198,17 @@ export function calculateCartTotals(
     grand_total: grandTotal,
   };
 }
+
+export function getOrderReturnAdjustment(order: {
+  returns?: { net_adjustment: number }[];
+}): number {
+  return roundPaise((order.returns ?? []).reduce((sum, r) => sum + r.net_adjustment, 0));
+}
+
+export function getOrderNetTotal(order: {
+  grand_total: number;
+  returns?: { net_adjustment: number }[];
+}): number {
+  return roundPaise(Math.max(0, order.grand_total + getOrderReturnAdjustment(order)));
+}
+
